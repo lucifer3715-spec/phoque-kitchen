@@ -1,40 +1,78 @@
 <svg width="512" height="512" viewBox="0 0 256 256" fill="none" xmlns="http://www.w3.org/2000/svg">
   <defs>
     <linearGradient id="bgSky" x1="0" y1="0" x2="256" y2="256" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#69A2D0"/>
-      <stop offset="52%" stop-color="#8BC0E8"/>
-      <stop offset="100%" stop-color="#FFF5E4"/>
+      <stop offset="0%" stop-color="#5B94C4"/>
+      <stop offset="58%" stop-color="#87BEE7"/>
+      <stop offset="100%" stop-color="#FBF2E2"/>
     </linearGradient>
-    <radialGradient id="fur" cx="48%" cy="35%" r="65%">
-      <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="78%" stop-color="#FFFDF8"/>
-      <stop offset="100%" stop-color="#E4EFF8"/>
+    <radialGradient id="fur" cx="46%" cy="34%" r="68%">
+      <stop offset="0%" stop-color="#FDF9F4"/>
+      <stop offset="72%" stop-color="#F5EDE3"/>
+      <stop offset="100%" stop-color="#E5D8C9"/>
+    </radialGradient>
+    <linearGradient id="apron" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#89C0E8"/>
+      <stop offset="100%" stop-color="#5B97C7"/>
+    </linearGradient>
+    <radialGradient id="muzzle" cx="50%" cy="30%" r="72%">
+      <stop offset="0%" stop-color="#626770"/>
+      <stop offset="48%" stop-color="#9297A0"/>
+      <stop offset="100%" stop-color="#CBC8C4"/>
     </radialGradient>
   </defs>
   <rect width="256" height="256" rx="56" fill="url(#bgSky)"/>
-  <ellipse cx="128" cy="224" rx="74" ry="13" fill="#B69F83" fill-opacity="0.25"/>
+  <ellipse cx="128" cy="224" rx="76" ry="13" fill="#B69F83" fill-opacity="0.26"/>
   <g transform="translate(28, 30)">
-    <path d="M146 154 C168 148, 178 158, 169 167 C176 174, 166 182, 145 170 Z" fill="#FFFFFF" stroke="#5A4B40" stroke-width="3.2" stroke-linejoin="round"/>
-    <path d="M44 134 C41 88, 60 56, 100 56 C140 56, 159 88, 156 134 C154 166, 134 177, 100 177 C66 177, 46 166, 44 134 Z" fill="url(#fur)" stroke="#5A4B40" stroke-width="3.4" stroke-linejoin="round"/>
-    <g transform="rotate(-5 100 45)">
-      <path d="M67 48 C55 44, 53 23, 69 20 C74 9, 93 7, 101 15 C111 7, 128 10, 131 21 C146 25, 143 45, 131 48 Z" fill="#FFFFFF" stroke="#5A4B40" stroke-width="3.2" stroke-linejoin="round"/>
-      <rect x="67" y="43" width="64" height="14" rx="5" fill="#5D99C9" stroke="#5A4B40" stroke-width="3"/>
-      <circle cx="121" cy="50" r="3.6" fill="#F7C76B" stroke="#5A4B40" stroke-width="1.5"/>
+    <!-- Tail fin -->
+    <path d="M148 154 C169 148, 179 158, 170 167 C177 174, 167 182, 146 170 Z" fill="#FAF3EA" stroke="#5A4B40" stroke-width="3.2" stroke-linejoin="round"/>
+    <!-- Chubby mochi seal body -->
+    <path d="M38 128 C36 74, 58 48, 100 48 C142 48, 164 74, 162 128 C160 165, 138 179, 100 179 C62 179, 40 165, 38 128 Z" fill="url(#fur)" stroke="#5A4B40" stroke-width="3.4" stroke-linejoin="round"/>
+    <!-- Chef hat -->
+    <g transform="rotate(-4 100 43)">
+      <path d="M67 45 C55 41, 53 20, 69 17 C74 6, 93 4, 101 12 C111 4, 128 7, 131 18 C146 22, 143 42, 131 45 Z" fill="#FFFFFF" stroke="#5A4B40" stroke-width="3.2" stroke-linejoin="round"/>
+      <rect x="67" y="40" width="64" height="14" rx="5" fill="#6BA5D4" stroke="#5A4B40" stroke-width="3"/>
+      <circle cx="121" cy="47" r="3.6" fill="#F7C76B" stroke="#5A4B40" stroke-width="1.5"/>
     </g>
-    <path d="M66 123 L134 123 L141 169 C128 175, 72 175, 59 169 Z" fill="#77B1DE" stroke="#5A4B40" stroke-width="3" stroke-linejoin="round"/>
-    <path d="M84 143 L116 143 C117 155, 111 163, 100 163 C89 163, 83 155, 84 143 Z" fill="#EBF5FC" stroke="#5A4B40" stroke-width="2.2"/>
-    <path d="M100 157 C97 154, 94 152, 94 149.5 C94 148, 95.3 146.8, 96.8 146.8 C98.2 146.8, 99.3 147.7, 100 148.8 C100.7 147.7, 101.8 146.8, 103.2 146.8 C104.7 146.8, 106 148, 106 149.5 C106 152, 103 154, 100 157 Z" fill="#F07B78"/>
-    <ellipse cx="64" cy="99" rx="9" ry="5" fill="#F7A7A0" fill-opacity="0.72"/>
-    <ellipse cx="136" cy="99" rx="9" ry="5" fill="#F7A7A0" fill-opacity="0.72"/>
-    <circle cx="77" cy="86" r="9.6" fill="#2A1F1A"/>
-    <circle cx="74" cy="82.6" r="3.4" fill="#FFFFFF"/>
-    <circle cx="80.5" cy="89.5" r="1.5" fill="#FFFFFF"/>
-    <circle cx="123" cy="86" r="9.6" fill="#2A1F1A"/>
-    <circle cx="120" cy="82.6" r="3.4" fill="#FFFFFF"/>
-    <circle cx="126.5" cy="89.5" r="1.5" fill="#FFFFFF"/>
-    <ellipse cx="100" cy="96" rx="5.2" ry="3.8" fill="#2A1F1A"/>
-    <path d="M92 102 Q96 107 100 102 Q104 107 108 102" stroke="#4D3D33" stroke-width="2.6" stroke-linecap="round" fill="none"/>
-    <ellipse cx="48" cy="136" rx="16" ry="10" transform="rotate(-24 48 136)" fill="#FFFFFF" stroke="#5A4B40" stroke-width="3"/>
-    <ellipse cx="152" cy="136" rx="16" ry="10" transform="rotate(24 152 136)" fill="#FFFFFF" stroke="#5A4B40" stroke-width="3"/>
+    <!-- Baby-blue apron -->
+    <path d="M65 125 L135 125 L142 170 C128 176, 72 176, 58 170 Z" fill="url(#apron)" stroke="#5A4B40" stroke-width="3" stroke-linejoin="round"/>
+    <path d="M84 144 L116 144 C117 156, 111 164, 100 164 C89 164, 83 156, 84 144 Z" fill="#EBF5FC" stroke="#5A4B40" stroke-width="2.2"/>
+    <path d="M100 158 C97 155, 94 153, 94 150.5 C94 149, 95.3 147.8, 96.8 147.8 C98.2 147.8, 99.3 148.7, 100 149.8 C100.7 148.7, 101.8 147.8, 103.2 147.8 C104.7 147.8, 106 149, 106 150.5 C106 153, 103 155, 100 158 Z" fill="#F07B78"/>
+    <!-- Blush -->
+    <ellipse cx="57" cy="91" rx="8.4" ry="4.8" fill="#F7A7A0" fill-opacity="0.52"/>
+    <ellipse cx="143" cy="91" rx="8.4" ry="4.8" fill="#F7A7A0" fill-opacity="0.52"/>
+    <!-- Bean eyebrows -->
+    <ellipse cx="76" cy="66" rx="5.4" ry="3.2" transform="rotate(-9 76 66)" fill="#5B524B"/>
+    <ellipse cx="124" cy="66" rx="5.4" ry="3.2" transform="rotate(9 124 66)" fill="#5B524B"/>
+    <!-- Peaceful squinting eyes -->
+    <path d="M65 77 Q75 79.8 84 76.5" stroke="#2F2722" stroke-width="3.4" stroke-linecap="round" fill="none"/>
+    <path d="M116 76.5 Q125 79.8 135 77" stroke="#2F2722" stroke-width="3.4" stroke-linecap="round" fill="none"/>
+    <!-- Signature chubby gray speckled muzzle -->
+    <g transform="translate(100, 96)">
+      <ellipse cx="0" cy="1.5" rx="28.5" ry="16" fill="#E7D6CB" fill-opacity="0.52"/>
+      <path d="M0 -11.5 C6 -15.5, 25.5 -13.5, 26.5 -0.5 C27.5 10.5, 17 15, 8 14 C4 13.5, 1.5 11.5, 0 9.5 C-1.5 11.5, -4 13.5, -8 14 C-17 15, -27.5 10.5, -26.5 -0.5 C-25.5 -13.5, -6 -15.5, 0 -11.5 Z" fill="url(#muzzle)" stroke="#7C746E" stroke-width="1.35" stroke-linejoin="round"/>
+      <circle cx="-11.5" cy="-4.5" r="1.5" fill="#373B42" fill-opacity="0.86"/>
+      <circle cx="-17.5" cy="-2.5" r="1.6" fill="#373B42" fill-opacity="0.86"/>
+      <circle cx="-21.5" cy="1.2" r="1.5" fill="#373B42" fill-opacity="0.86"/>
+      <circle cx="-10" cy="1.8" r="1.5" fill="#373B42" fill-opacity="0.86"/>
+      <circle cx="-16" cy="4.3" r="1.7" fill="#373B42" fill-opacity="0.86"/>
+      <circle cx="-20.2" cy="7.2" r="1.4" fill="#373B42" fill-opacity="0.86"/>
+      <circle cx="-10.8" cy="8.2" r="1.5" fill="#373B42" fill-opacity="0.86"/>
+      <circle cx="11.5" cy="-4.5" r="1.5" fill="#373B42" fill-opacity="0.86"/>
+      <circle cx="17.5" cy="-2.5" r="1.6" fill="#373B42" fill-opacity="0.86"/>
+      <circle cx="21.5" cy="1.2" r="1.5" fill="#373B42" fill-opacity="0.86"/>
+      <circle cx="10" cy="1.8" r="1.5" fill="#373B42" fill-opacity="0.86"/>
+      <circle cx="16" cy="4.3" r="1.7" fill="#373B42" fill-opacity="0.86"/>
+      <circle cx="20.2" cy="7.2" r="1.4" fill="#373B42" fill-opacity="0.86"/>
+      <circle cx="10.8" cy="8.2" r="1.5" fill="#373B42" fill-opacity="0.86"/>
+      <path d="M0 -3.5 L0 9.5" stroke="#363940" stroke-width="2.1" stroke-linecap="round"/>
+      <path d="M-6.5 12.5 Q-2.2 12.8 0 9.5 Q2.2 12.8 6.5 12.5" stroke="#3E4148" stroke-width="1.9" stroke-linecap="round" fill="none"/>
+      <path d="M-6.6 -10.5 C-6.6 -13.6, 6.6 -13.6, 6.6 -10.5 C6.6 -6.4, 2.5 -2.8, 0 -2.8 C-2.5 -2.8, -6.6 -6.4, -6.6 -10.5 Z" fill="#2C2F34"/>
+      <ellipse cx="-1.8" cy="-10.6" rx="2" ry="1" fill="#6F747D" fill-opacity="0.65"/>
+    </g>
+    <!-- Flippers with claw stripes -->
+    <ellipse cx="44" cy="136" rx="16" ry="10.5" transform="rotate(-24 44 136)" fill="#FAF3EA" stroke="#5A4B40" stroke-width="3"/>
+    <path d="M30 140 L34 142.5 M31.5 136 L35.5 138.5 M34 132.5 L38 135 M37.5 130 L41 132.5" stroke="#55585E" stroke-width="1.65" stroke-linecap="round"/>
+    <ellipse cx="156" cy="136" rx="16" ry="10.5" transform="rotate(24 156 136)" fill="#FAF3EA" stroke="#5A4B40" stroke-width="3"/>
+    <path d="M170 140 L166 142.5 M168.5 136 L164.5 138.5 M166 132.5 L162 135 M162.5 130 L159 132.5" stroke="#55585E" stroke-width="1.65" stroke-linecap="round"/>
   </g>
 </svg>

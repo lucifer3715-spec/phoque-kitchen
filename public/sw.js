@@ -1,5 +1,5 @@
-const SHELL_CACHE = "ameibao-shell-v1";
-const IMAGE_CACHE = "ameibao-images-v1";
+const SHELL_CACHE = "ameibao-shell-v2";
+const IMAGE_CACHE = "ameibao-images-v2";
 
 const SHELL_ASSETS = [
   "/",
@@ -42,7 +42,7 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("message", (event) => {
   if (event.data?.type === "CLEAR_USER_CACHE") {
-    caches.delete(IMAGE_CACHE);
+    event.waitUntil(caches.delete(IMAGE_CACHE));
   }
 });
 

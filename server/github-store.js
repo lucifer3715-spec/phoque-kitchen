@@ -1,16 +1,4 @@
-import {
-  buildRecipeSummary,
-  createEmptyIndex,
-  createEmptyWishlist,
-  generateRecipeId,
-  getSeedRecipes,
-  mergeTagsIntoIndex,
-  normalizeIndex,
-  normalizeIngredientList,
-  normalizeSteps,
-  normalizeTagNames,
-  normalizeWishlist
-} from "./store-shared.js";
+import { createKitchenStore } from "./store-shared.js";
 
 const GITHUB_API = "https://api.github.com";
 
@@ -48,7 +36,7 @@ async function ghFetch(env, apiPath, options = {}) {
   const { method = "GET", body = null, raw = false } = options;
   const headers = {
     Authorization: `Bearer ${env.GITHUB_TOKEN}`,
-    "User-Agent": "Ameibao-Recipes/1.0",
+    "User-Agent": "Ameibao-Recipes/2.0",
     "X-GitHub-Api-Version": "2022-11-28",
     "Cache-Control": "no-cache",
     Accept: raw ? "application/vnd.github.raw+json" : "application/vnd.github+json"
@@ -56,12 +44,11 @@ async function ghFetch(env, apiPath, options = {}) {
   if (body !== null) {
     headers["Content-Type"] = "application/json";
   }
-  const res = await fetch(`${GITHUB_API}${apiPath}`, {
+  return fetch(`${GITHUB_API}${apiPath}`, {
     method,
     headers,
     body: body !== null ? JSON.stringify(body) : undefined
   });
-  return res;
 }
 
 async function ghJson(env, apiPath, options = {}) {
@@ -129,20 +116,21 @@ async function fileExistsAtCommit(env, filePath, commitSha) {
   const { owner, repo } = parseRepo(env);
   const res = await ghFetch(
     env,
-    `/repos/${owner}/${repo}/contents/${encodeRepoPath(filePath)}?ref=${commitSha}`
+    `/repos/${owner}/${repo}/contents/${encodeRepoPath(filePath)}?ref=${encodeURIComponent(commitSha)}`,
+    { method: "HEAD" }
   );
   return res.ok;
 }
 
-async function readJsonAtCommit(env, filePath, commitSha) {
+async function readJsonByRef(env, filePath, ref) {
   const { owner, repo } = parseRepo(env);
-  if (!commitSha) return null;
+  if (!ref) return null;
   const res = await ghFetch(
     env,
-    `/repos/${owner}/${repo}/contents/${encodeRepoPath(filePath)}?ref=${commitSha}`,
+    `/repos/${owner}/${repo}/contents/${encodeRepoPath(filePath)}?ref=${encodeURIComponent(ref)}`,
     { raw: true }
   );
-  if (res.status === 404) return null;
+  if (res.status === 404 || res.status === 409) return null;
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(`读取 ${filePath} 失败 (${res.status}): ${text}`);
@@ -156,40 +144,69 @@ async function commitAtomic(env, message, buildChangesFn) {
   let lastErr = null;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const head = await ensureInitializedHead(env);
-    const result = await buildChangesFn(head);
-    const { changes, responseData } = result;
+    const tx = {
+      readJson: (filePath) => readJsonByRef(env, filePath, head.commitSha)
+    };
+    const { changes, responseData } = await buildChangesFn(tx);
     if (!changes || changes.length === 0) {
       return responseData;
     }
 
-    const treeEntries = [];
+    const deletes = [];
+    const utf8Writes = [];
+    const base64Writes = [];
     for (const change of changes) {
-      if (change.delete) {
-        const exists = await fileExistsAtCommit(env, change.path, head.commitSha);
-        if (exists) {
+      if (change.delete) deletes.push(change);
+      else if (change.contentBase64 !== undefined) base64Writes.push(change);
+      else utf8Writes.push(change);
+    }
+
+    const treeEntries = [];
+
+    for (let i = 0; i < deletes.length; i += 8) {
+      const batch = deletes.slice(i, i + 8);
+      const existsFlags = await Promise.all(
+        batch.map((c) => fileExistsAtCommit(env, c.path, head.commitSha))
+      );
+      batch.forEach((c, idx) => {
+        if (existsFlags[idx]) {
           treeEntries.push({
-            path: change.path,
+            path: c.path,
             mode: "100644",
             type: "blob",
             sha: null
           });
         }
-      } else {
-        const blobPayload =
-          change.contentBase64 !== undefined
-            ? { content: change.contentBase64, encoding: "base64" }
-            : { content: change.contentUtf8, encoding: "utf-8" };
-        const blob = await ghJson(env, `/repos/${owner}/${repo}/git/blobs`, {
-          method: "POST",
-          body: blobPayload
-        });
+      });
+    }
+
+    for (const change of utf8Writes) {
+      treeEntries.push({
+        path: change.path,
+        mode: "100644",
+        type: "blob",
+        content: change.contentUtf8
+      });
+    }
+
+    for (let i = 0; i < base64Writes.length; i += 4) {
+      const batch = base64Writes.slice(i, i + 4);
+      const blobs = await Promise.all(
+        batch.map((change) =>
+          ghJson(env, `/repos/${owner}/${repo}/git/blobs`, {
+            method: "POST",
+            body: { content: change.contentBase64, encoding: "base64" }
+          })
+        )
+      );
+      batch.forEach((change, idx) => {
         treeEntries.push({
           path: change.path,
           mode: "100644",
           type: "blob",
-          sha: blob.sha
+          sha: blobs[idx].sha
         });
-      }
+      });
     }
 
     if (treeEntries.length === 0) {
@@ -239,355 +256,22 @@ async function commitAtomic(env, message, buildChangesFn) {
 }
 
 export function createGithubStore(env) {
-  return {
+  return createKitchenStore({
     mode: "github",
-    async getBootstrap() {
-      const head = await getHeadRef(env);
-      if (!head) {
-        return {
-          index: createEmptyIndex(),
-          wishlist: createEmptyWishlist()
-        };
-      }
-      const [rawIndex, rawWishlist] = await Promise.all([
-        readJsonAtCommit(env, "data/index.json", head.commitSha),
-        readJsonAtCommit(env, "data/wishlist.json", head.commitSha)
+
+    async readBootstrapRaw() {
+      const { branch } = parseRepo(env);
+      const [rawIndex, rawWishlist, rawSourcing] = await Promise.all([
+        readJsonByRef(env, "data/index.json", branch),
+        readJsonByRef(env, "data/wishlist.json", branch),
+        readJsonByRef(env, "data/sourcing.json", branch)
       ]);
-      return {
-        index: normalizeIndex(rawIndex),
-        wishlist: normalizeWishlist(rawWishlist)
-      };
+      return { rawIndex, rawWishlist, rawSourcing };
     },
 
-    async getRecipe(id) {
-      const head = await getHeadRef(env);
-      if (!head) return null;
-      return readJsonAtCommit(env, `data/recipes/${id}.json`, head.commitSha);
-    },
-
-    async saveRecipe(input) {
-      const isUpdate = Boolean(input.id);
-      const recipeId = input.id || generateRecipeId();
-      const title = String(input.title || "").trim();
-      if (!title) {
-        throw new Error("菜名不能为空哦");
-      }
-
-      return commitAtomic(
-        env,
-        `${isUpdate ? "✏️ 更新菜谱" : "🍳 新增菜谱"}：${title}`,
-        async (head) => {
-          const [rawIndex, existingRecipe, rawWishlist] = await Promise.all([
-            readJsonAtCommit(env, "data/index.json", head.commitSha),
-            isUpdate
-              ? readJsonAtCommit(env, `data/recipes/${recipeId}.json`, head.commitSha)
-              : Promise.resolve(null),
-            readJsonAtCommit(env, "data/wishlist.json", head.commitSha)
-          ]);
-
-          const index = normalizeIndex(rawIndex);
-          const now = new Date().toISOString();
-          const mainIngredients = normalizeIngredientList(input.mainIngredients);
-          const seasonings = normalizeIngredientList(input.seasonings);
-          const steps = normalizeSteps(input.steps);
-          const tags = normalizeTagNames(input.tags);
-          const tips = String(input.tips || "").trim();
-
-          let imagePath = existingRecipe ? existingRecipe.imagePath || null : null;
-          const changes = [];
-
-          if (input.imageBase64) {
-            const ext = input.imageExt === "png" ? "png" : input.imageExt === "webp" ? "webp" : "jpg";
-            const newImagePath = `data/images/${recipeId}_${Date.now().toString(36)}.${ext}`;
-            if (imagePath && imagePath !== newImagePath) {
-              changes.push({ path: imagePath, delete: true });
-            }
-            imagePath = newImagePath;
-            changes.push({
-              path: newImagePath,
-              contentBase64: input.imageBase64
-            });
-          } else if (input.removeImage && imagePath) {
-            changes.push({ path: imagePath, delete: true });
-            imagePath = null;
-          }
-
-          const hasDetails =
-            mainIngredients.length > 0 || seasonings.length > 0 || steps.length > 0;
-          const status =
-            input.status === "draft"
-              ? "draft"
-              : input.status === "complete"
-                ? "complete"
-                : hasDetails
-                  ? "complete"
-                  : "draft";
-
-          const recipe = {
-            id: recipeId,
-            title,
-            tags,
-            mainIngredients,
-            seasonings,
-            steps,
-            tips,
-            status,
-            imagePath,
-            cookCount: existingRecipe?.cookCount || 0,
-            lastCookedAt: existingRecipe?.lastCookedAt || null,
-            createdAt: existingRecipe?.createdAt || now,
-            updatedAt: now
-          };
-
-          mergeTagsIntoIndex(index, tags);
-          const summary = buildRecipeSummary(recipe);
-          const pos = index.recipes.findIndex((r) => r.id === recipeId);
-          if (pos >= 0) {
-            index.recipes[pos] = summary;
-          } else {
-            index.recipes.unshift(summary);
-          }
-          index.updatedAt = now;
-
-          changes.push({
-            path: `data/recipes/${recipeId}.json`,
-            contentUtf8: JSON.stringify(recipe, null, 2)
-          });
-          changes.push({
-            path: "data/index.json",
-            contentUtf8: JSON.stringify(index, null, 2)
-          });
-
-          // Keep wishlist item title/image synced if this dish is currently in wishlist
-          const wishlist = normalizeWishlist(rawWishlist);
-          let wishlistChanged = false;
-          for (const wItem of wishlist.items) {
-            if (wItem.recipeId === recipeId) {
-              wItem.title = recipe.title;
-              wItem.imagePath = recipe.imagePath;
-              wishlistChanged = true;
-            }
-          }
-          if (wishlistChanged) {
-            wishlist.updatedAt = now;
-            changes.push({
-              path: "data/wishlist.json",
-              contentUtf8: JSON.stringify(wishlist, null, 2)
-            });
-          }
-
-          return {
-            changes,
-            responseData: { recipe, index, wishlist: wishlistChanged ? wishlist : null }
-          };
-        }
-      );
-    },
-
-    async deleteRecipe(recipeId) {
-      return commitAtomic(env, `🗑️ 删除菜谱：${recipeId}`, async (head) => {
-        const [rawIndex, existingRecipe, rawWishlist] = await Promise.all([
-          readJsonAtCommit(env, "data/index.json", head.commitSha),
-          readJsonAtCommit(env, `data/recipes/${recipeId}.json`, head.commitSha),
-          readJsonAtCommit(env, "data/wishlist.json", head.commitSha)
-        ]);
-        const index = normalizeIndex(rawIndex);
-        const now = new Date().toISOString();
-        index.recipes = index.recipes.filter((r) => r.id !== recipeId);
-        index.updatedAt = now;
-
-        const changes = [
-          {
-            path: "data/index.json",
-            contentUtf8: JSON.stringify(index, null, 2)
-          },
-          {
-            path: `data/recipes/${recipeId}.json`,
-            delete: true
-          }
-        ];
-        if (existingRecipe?.imagePath) {
-          changes.push({ path: existingRecipe.imagePath, delete: true });
-        }
-
-        const wishlist = normalizeWishlist(rawWishlist);
-        const prevLen = wishlist.items.length;
-        wishlist.items = wishlist.items.filter((i) => i.recipeId !== recipeId);
-        if (wishlist.items.length !== prevLen) {
-          wishlist.updatedAt = now;
-          changes.push({
-            path: "data/wishlist.json",
-            contentUtf8: JSON.stringify(wishlist, null, 2)
-          });
-        }
-
-        return {
-          changes,
-          responseData: { index, wishlist }
-        };
-      });
-    },
-
-    async updateTags(nextTags, renameMap = {}) {
-      return commitAtomic(env, "🏷️ 更新菜谱分类标签", async (head) => {
-        const rawIndex = await readJsonAtCommit(env, "data/index.json", head.commitSha);
-        const index = normalizeIndex(rawIndex);
-        const now = new Date().toISOString();
-        const cleanTags = [];
-        const seen = new Set();
-        for (const t of nextTags || []) {
-          const name = String(t?.name || "").trim();
-          if (!name || seen.has(name)) continue;
-          seen.add(name);
-          cleanTags.push({
-            name,
-            emoji: String(t?.emoji || "🏷️").trim() || "🏷️",
-            color: String(t?.color || "sky").trim() || "sky"
-          });
-        }
-        index.tags = cleanTags;
-
-        const changes = [];
-        const validTagSet = new Set(cleanTags.map((t) => t.name));
-        const hasRename = Object.keys(renameMap).length > 0;
-        const affectedIds = [];
-
-        for (const summary of index.recipes) {
-          const updated = normalizeTagNames(
-            (summary.tags || [])
-              .map((name) => (renameMap[name] !== undefined ? renameMap[name] : name))
-              .filter((name) => !hasRename || validTagSet.has(name) || renameMap[name] === undefined)
-          );
-          // Also strip deleted tags if removed from tag list
-          const finalTags = updated.filter((name) => validTagSet.has(name));
-          if (JSON.stringify(finalTags) !== JSON.stringify(summary.tags || [])) {
-            summary.tags = finalTags;
-            affectedIds.push(summary.id);
-          }
-        }
-
-        // Update affected individual recipe JSON files in batches
-        for (let i = 0; i < affectedIds.length; i += 8) {
-          const batch = affectedIds.slice(i, i + 8);
-          const loaded = await Promise.all(
-            batch.map((id) =>
-              readJsonAtCommit(env, `data/recipes/${id}.json`, head.commitSha)
-            )
-          );
-          for (const rec of loaded) {
-            if (!rec) continue;
-            const summaryMatch = index.recipes.find((r) => r.id === rec.id);
-            rec.tags = summaryMatch ? summaryMatch.tags : [];
-            rec.updatedAt = now;
-            changes.push({
-              path: `data/recipes/${rec.id}.json`,
-              contentUtf8: JSON.stringify(rec, null, 2)
-            });
-          }
-        }
-
-        index.updatedAt = now;
-        changes.push({
-          path: "data/index.json",
-          contentUtf8: JSON.stringify(index, null, 2)
-        });
-        return { changes, responseData: { index } };
-      });
-    },
-
-    async mutateWishlist(mutatorFn, commitMsg = "💛 更新想吃清单") {
-      return commitAtomic(env, commitMsg, async (head) => {
-        const [rawIndex, rawWishlist] = await Promise.all([
-          readJsonAtCommit(env, "data/index.json", head.commitSha),
-          readJsonAtCommit(env, "data/wishlist.json", head.commitSha)
-        ]);
-        const index = normalizeIndex(rawIndex);
-        const wishlist = normalizeWishlist(rawWishlist);
-        const now = new Date().toISOString();
-
-        const extra = await mutatorFn({ index, wishlist, head, now });
-        wishlist.updatedAt = now;
-
-        const changes = [
-          {
-            path: "data/wishlist.json",
-            contentUtf8: JSON.stringify(wishlist, null, 2)
-          }
-        ];
-        let indexChanged = false;
-
-        if (extra?.cookedRecipeId) {
-          const cookedId = extra.cookedRecipeId;
-          const rec = await readJsonAtCommit(
-            env,
-            `data/recipes/${cookedId}.json`,
-            head.commitSha
-          );
-          if (rec) {
-            rec.cookCount = (rec.cookCount || 0) + 1;
-            rec.lastCookedAt = now;
-            rec.updatedAt = now;
-            changes.push({
-              path: `data/recipes/${cookedId}.json`,
-              contentUtf8: JSON.stringify(rec, null, 2)
-            });
-          }
-          const summary = index.recipes.find((r) => r.id === cookedId);
-          if (summary) {
-            summary.cookCount = (summary.cookCount || 0) + 1;
-            summary.updatedAt = now;
-            index.updatedAt = now;
-            indexChanged = true;
-          }
-        }
-
-        if (indexChanged) {
-          changes.push({
-            path: "data/index.json",
-            contentUtf8: JSON.stringify(index, null, 2)
-          });
-        }
-
-        return {
-          changes,
-          responseData: {
-            wishlist,
-            index: indexChanged ? index : null
-          }
-        };
-      });
-    },
-
-    async seedStarterRecipes() {
-      return commitAtomic(env, "🦭 阿咩豹摆上 3 道示例菜", async (head) => {
-        const rawIndex = await readJsonAtCommit(env, "data/index.json", head.commitSha);
-        const index = normalizeIndex(rawIndex);
-        const existingIds = new Set(index.recipes.map((r) => r.id));
-        const seeds = getSeedRecipes();
-        const changes = [];
-        let addedCount = 0;
-
-        for (const seed of seeds) {
-          if (existingIds.has(seed.id)) continue;
-          mergeTagsIntoIndex(index, seed.tags);
-          index.recipes.push(buildRecipeSummary(seed));
-          changes.push({
-            path: `data/recipes/${seed.id}.json`,
-            contentUtf8: JSON.stringify(seed, null, 2)
-          });
-          addedCount += 1;
-        }
-
-        if (addedCount > 0) {
-          index.updatedAt = new Date().toISOString();
-          changes.push({
-            path: "data/index.json",
-            contentUtf8: JSON.stringify(index, null, 2)
-          });
-        }
-
-        return { changes, responseData: { index, addedCount } };
-      });
+    async readRecipeRaw(id) {
+      const { branch } = parseRepo(env);
+      return readJsonByRef(env, `data/recipes/${id}.json`, branch);
     },
 
     async readImage(imagePath) {
@@ -610,6 +294,10 @@ export function createGithubStore(env) {
             ? "image/webp"
             : "image/jpeg";
       return { bytes, contentType };
+    },
+
+    transact(commitMessage, buildChangesFn) {
+      return commitAtomic(env, commitMessage, buildChangesFn);
     }
-  };
+  });
 }

@@ -8,20 +8,25 @@ import {
 } from "./api.js";
 import { getAmeibaoSvg, nextAmeibaoQuote, renderAmeibao } from "./ameibao.js";
 import {
+  findSourcingForIngredient,
   mergePantryIngredients,
   parseBatchIngredients,
   parseBatchSteps
 } from "./parser.js";
 
 const CHEF_PREF_STORAGE = "ameibao_chef_pref_v1";
+const SILENT_SYNC_INTERVAL_MS = 30 * 1000;
 
 const state = {
   authenticated: false,
+  role: "family",
+  guestEnabled: false,
   mode: "github",
   configured: true,
   missingEnv: [],
   chefMode: loadChefMode(),
   viewMode: "grid",
+  desktopTab: "recipes",
   mobileTab: "catalog",
   index: { tags: [], recipes: [] },
   wishlist: {
@@ -31,16 +36,26 @@ const state = {
     feedCount: 0,
     history: []
   },
+  sourcing: { items: [] },
   recipeCache: new Map(),
   search: "",
   selectedTags: new Set(),
   tagLogic: "and",
   specialFilter: "all",
+  sourcingSearch: "",
+  sourcingFilter: "all",
   editingNoteRecipeId: null,
   detailStepDone: new Set(),
   currentDetailId: null,
+  lastSyncAt: 0,
+  wakeLock: {
+    wanted: false,
+    active: false,
+    sentinel: null
+  },
   editor: {
     id: null,
+    dirty: false,
     tags: new Set(),
     imageBase64: null,
     imageExt: "jpg",
@@ -50,10 +65,18 @@ const state = {
     seasonings: [],
     steps: []
   },
+  sourcingEditor: {
+    id: null,
+    dirty: false,
+    category: "main",
+    rating: "must"
+  },
   tagManagerDraft: []
 };
 
 let celebrationTimer = null;
+let searchDebounceTimer = null;
+let sourcingSearchDebounceTimer = null;
 
 function loadChefMode() {
   try {
@@ -117,6 +140,15 @@ function setSpeechBubble(text) {
 
 function updateDefaultSpeech() {
   const total = state.index.recipes.length;
+  if (state.role === "guest") {
+    const srcCount = state.sourcing.items.length;
+    setSpeechBubble(
+      srcCount > 0
+        ? `欢迎来做客！这里收录了 ${total} 道私房菜和 ${srcCount} 条买菜心得～`
+        : `欢迎来做客！阿咩豹正守着 ${total} 道私房菜谱呢～`
+    );
+    return;
+  }
   const drafts = state.index.recipes.filter((r) => r.status === "draft").length;
   const wishCount = state.wishlist.items.length;
   if (wishCount > 0) {
@@ -130,14 +162,90 @@ function updateDefaultSpeech() {
   }
 }
 
+function syncBodyModalLock() {
+  const anyOpen = Boolean(document.querySelector(".modal-backdrop:not(.hidden)"));
+  document.body.classList.toggle("modal-open", anyOpen);
+}
+
 function openModal(id) {
   const modal = document.getElementById(id);
-  if (modal) modal.classList.remove("hidden");
+  if (modal) {
+    modal.classList.remove("hidden");
+    syncBodyModalLock();
+  }
 }
 
 function closeModal(id) {
   const modal = document.getElementById(id);
-  if (modal) modal.classList.add("hidden");
+  if (modal) {
+    modal.classList.add("hidden");
+    if (id === "recipe-detail-modal") {
+      state.currentDetailId = null;
+      releaseWakeLock();
+    }
+    syncBodyModalLock();
+  }
+}
+
+function attemptCloseModal(id) {
+  if (id === "recipe-editor-modal" && state.editor.dirty) {
+    if (!window.confirm("菜谱还有未保存的改动，确定要放弃修改吗？")) {
+      return false;
+    }
+    state.editor.dirty = false;
+  }
+  if (id === "sourcing-editor-modal" && state.sourcingEditor.dirty) {
+    if (!window.confirm("好物渠道还有未保存的改动，确定要放弃修改吗？")) {
+      return false;
+    }
+    state.sourcingEditor.dirty = false;
+  }
+  closeModal(id);
+  return true;
+}
+
+async function acquireWakeLock() {
+  if (!("wakeLock" in navigator)) {
+    showToast("当前浏览器不支持屏幕常亮控制");
+    return false;
+  }
+  try {
+    if (state.wakeLock.sentinel) {
+      await state.wakeLock.sentinel.release().catch(() => {});
+    }
+    const sentinel = await navigator.wakeLock.request("screen");
+    state.wakeLock.sentinel = sentinel;
+    state.wakeLock.active = true;
+    sentinel.addEventListener("release", () => {
+      state.wakeLock.active = false;
+      state.wakeLock.sentinel = null;
+      updateWakeLockButtonUi();
+    });
+    updateWakeLockButtonUi();
+    return true;
+  } catch {
+    state.wakeLock.active = false;
+    updateWakeLockButtonUi();
+    return false;
+  }
+}
+
+async function releaseWakeLock() {
+  state.wakeLock.wanted = false;
+  state.wakeLock.active = false;
+  if (state.wakeLock.sentinel) {
+    const s = state.wakeLock.sentinel;
+    state.wakeLock.sentinel = null;
+    await s.release().catch(() => {});
+  }
+  updateWakeLockButtonUi();
+}
+
+function updateWakeLockButtonUi() {
+  const btn = document.getElementById("detail-wakelock-btn");
+  if (!btn) return;
+  btn.classList.toggle("active", state.wakeLock.active);
+  btn.textContent = state.wakeLock.active ? "🔆 屏幕常亮中" : "💡 做菜常亮";
 }
 
 function registerServiceWorker() {
@@ -149,6 +257,9 @@ function registerServiceWorker() {
 }
 
 function renderLockScreen() {
+  releaseWakeLock();
+  const headerSeal = document.getElementById("header-ameibao");
+  if (headerSeal) headerSeal.innerHTML = "";
   document.getElementById("lock-screen").classList.remove("hidden");
   document.getElementById("app-shell").classList.add("hidden");
   renderAmeibao(document.getElementById("lock-ameibao"), { mood: "stand", size: 132 });
@@ -168,25 +279,84 @@ function renderLockScreen() {
 }
 
 function renderAppShell() {
+  const lockSeal = document.getElementById("lock-ameibao");
+  if (lockSeal) lockSeal.innerHTML = "";
   document.getElementById("lock-screen").classList.add("hidden");
   document.getElementById("app-shell").classList.remove("hidden");
   renderAmeibao(document.getElementById("header-ameibao"), { mood: "peek", size: 96 });
+  applyRoleUi();
   applyChefModeUi();
   renderAll();
 }
 
+function applyRoleUi() {
+  const isGuest = state.role === "guest";
+  if (isGuest) {
+    state.chefMode = false;
+    if (state.mobileTab === "wishlist") {
+      state.mobileTab = "catalog";
+    }
+  }
+
+  document.querySelectorAll(".family-only").forEach((el) => {
+    if (el.classList.contains("chef-only")) return;
+    el.classList.toggle("hidden", isGuest);
+  });
+  document.querySelectorAll(".guest-only").forEach((el) => {
+    el.classList.toggle("hidden", !isGuest);
+  });
+
+  const bottomNav = document.getElementById("mobile-bottom-nav");
+  if (bottomNav) {
+    bottomNav.classList.toggle("guest-nav", isGuest);
+  }
+
+  const grid = document.getElementById("workspace-grid");
+  if (grid) {
+    grid.classList.toggle("guest-layout", isGuest);
+    grid.classList.toggle("sourcing-layout", state.desktopTab === "sourcing");
+  }
+
+  document.querySelectorAll(".section-tab-btn").forEach((btn) => {
+    const active = btn.dataset.desktopTab === state.desktopTab;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+  });
+
+  syncMobilePanes();
+}
+
+function syncMobilePanes() {
+  document
+    .getElementById("catalog-pane")
+    .classList.toggle("active-mobile-pane", state.mobileTab === "catalog");
+  document
+    .getElementById("wishlist-pane")
+    .classList.toggle("active-mobile-pane", state.mobileTab === "wishlist" && state.role !== "guest");
+  document
+    .getElementById("sourcing-pane")
+    .classList.toggle("active-mobile-pane", state.mobileTab === "sourcing");
+
+  document.querySelectorAll(".bottom-nav-item").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.tab === state.mobileTab);
+  });
+}
+
 function applyChefModeUi() {
+  const activeChef = state.role === "family" && state.chefMode;
   const btn = document.getElementById("chef-mode-btn");
   const label = document.getElementById("chef-mode-label");
-  btn.classList.toggle("chef-active", state.chefMode);
-  btn.setAttribute("aria-pressed", state.chefMode ? "true" : "false");
-  label.textContent = state.chefMode ? "主厨模式" : "逛菜单";
+  if (btn && label) {
+    btn.classList.toggle("chef-active", activeChef);
+    btn.setAttribute("aria-pressed", activeChef ? "true" : "false");
+    label.textContent = activeChef ? "主厨模式" : "逛菜单";
+  }
 
   document.querySelectorAll(".chef-only").forEach((el) => {
     if (el.id === "chef-fab-btn") {
-      el.classList.toggle("hidden", !state.chefMode || state.mobileTab !== "catalog");
+      el.classList.toggle("hidden", !activeChef || state.mobileTab !== "catalog");
     } else {
-      el.classList.toggle("hidden", !state.chefMode);
+      el.classList.toggle("hidden", !activeChef);
     }
   });
 }
@@ -230,6 +400,13 @@ function getFilteredRecipes() {
 
   if (state.specialFilter === "popular") {
     list = [...list].sort((a, b) => (b.cookCount || 0) - (a.cookCount || 0));
+  } else if (state.specialFilter === "stale") {
+    list = [...list].sort((a, b) => {
+      const da = a.lastCookedAt ? Date.parse(a.lastCookedAt) || 0 : 0;
+      const db = b.lastCookedAt ? Date.parse(b.lastCookedAt) || 0 : 0;
+      if (da !== db) return da - db;
+      return (a.cookCount || 0) - (b.cookCount || 0);
+    });
   }
   return list;
 }
@@ -264,7 +441,7 @@ function renderFilterChips() {
     `<button type="button" class="tag-chip ${isAll ? "active" : ""}" data-filter-all="1">全部 <span class="tag-chip-count">${recipes.length}</span></button>`
   );
 
-  if (draftCount > 0 || state.chefMode) {
+  if (state.role === "family" && (draftCount > 0 || state.chefMode)) {
     chips.push(
       `<button type="button" class="tag-chip draft-chip ${
         state.specialFilter === "draft" ? "active" : ""
@@ -276,6 +453,12 @@ function renderFilterChips() {
     `<button type="button" class="tag-chip ${
       state.specialFilter === "popular" ? "active" : ""
     }" data-special-filter="popular">🔥 常做排行</button>`
+  );
+
+  chips.push(
+    `<button type="button" class="tag-chip ${
+      state.specialFilter === "stale" ? "active" : ""
+    }" data-special-filter="stale">🕰️ 好久没吃</button>`
   );
 
   for (const tag of state.index.tags || []) {
@@ -311,15 +494,26 @@ function renderRecipeGrid() {
   document.getElementById("recipe-count-label").textContent = `显示 ${filtered.length} / ${state.index.recipes.length} 道菜`;
 
   if (state.index.recipes.length === 0) {
+    const emptyActions =
+      state.role === "family"
+        ? `
+          <div class="empty-state-actions">
+            <button type="button" class="btn btn-ice" id="empty-seed-btn">✨ 放入 3 道示例菜</button>
+            <button type="button" class="btn btn-primary" id="empty-add-btn">🍳 记第一道菜</button>
+          </div>
+        `
+        : '<p class="muted-text">主人还没有录入菜谱哦～</p>';
+
     container.innerHTML = `
       <div class="empty-state-card">
         <div>${getAmeibaoSvg({ mood: "empty", size: 120 })}</div>
         <h3>小厨房还没有录入菜谱呢</h3>
-        <p class="muted-text">可以先让阿咩豹摆上 3 道示例菜试试手感和想吃清单，或者直接开始记第一道菜！</p>
-        <div class="empty-state-actions">
-          <button type="button" class="btn btn-ice" id="empty-seed-btn">✨ 放入 3 道示例菜</button>
-          <button type="button" class="btn btn-primary" id="empty-add-btn">🍳 记第一道菜</button>
-        </div>
+        <p class="muted-text">${
+          state.role === "family"
+            ? "可以先让阿咩豹摆上 3 道示例菜试试手感和想吃清单，或者直接开始记第一道菜！"
+            : "等主人把私房拿手菜记上来，再来一起看看呀～"
+        }</p>
+        ${emptyActions}
       </div>
     `;
     return;
@@ -340,7 +534,8 @@ function renderRecipeGrid() {
   }
 
   const wishlistSet = new Set((state.wishlist.items || []).map((i) => i.recipeId));
-  const sealPlaceholder = getAmeibaoSvg({ mood: "stand", size: 64 });
+  const isFamily = state.role === "family";
+  const canEdit = isFamily && state.chefMode;
 
   container.innerHTML = filtered
     .map((rec) => {
@@ -349,7 +544,10 @@ function renderRecipeGrid() {
         ? `<img src="${escapeHtml(buildImageUrl(rec.imagePath))}" alt="${escapeHtml(
             rec.title
           )}" loading="lazy" />`
-        : `<div class="recipe-cover-fallback">${sealPlaceholder}<span class="recipe-cover-fallback-label">待拍成品照</span></div>`;
+        : `<div class="recipe-cover-fallback">${getAmeibaoSvg({
+            mood: "stand",
+            size: 64
+          })}<span class="recipe-cover-fallback-label">待拍成品照</span></div>`;
 
       const tagHtml = (rec.tags || [])
         .slice(0, 3)
@@ -373,16 +571,20 @@ function renderRecipeGrid() {
           <div class="recipe-card-media">
             ${imgHtml}
             ${rec.status === "draft" ? '<span class="card-badge-draft">📝 待补全</span>' : ""}
-            <button
-              type="button"
-              class="card-wish-btn ${inWish ? "in-wishlist" : ""}"
-              data-toggle-wish="${escapeHtml(rec.id)}"
-              aria-label="${inWish ? "已在想吃清单" : "加入想吃清单"}"
-            >
-              ${inWish ? "♥ 想吃" : "♡ 想吃"}
-            </button>
             ${
-              state.chefMode
+              isFamily
+                ? `<button
+                    type="button"
+                    class="card-wish-btn ${inWish ? "in-wishlist" : ""}"
+                    data-toggle-wish="${escapeHtml(rec.id)}"
+                    aria-label="${inWish ? "已在想吃清单" : "加入想吃清单"}"
+                  >
+                    ${inWish ? "♥ 想吃" : "♡ 想吃"}
+                  </button>`
+                : ""
+            }
+            ${
+              canEdit
                 ? `<button type="button" class="card-edit-btn" data-edit-recipe="${escapeHtml(
                     rec.id
                   )}" title="编辑菜谱" aria-label="编辑菜谱">✏️</button>`
@@ -394,7 +596,11 @@ function renderRecipeGrid() {
             <div class="recipe-card-tags">${tagHtml}${extraTags}</div>
             ${matchHint ? `<span class="match-hint-pill">${escapeHtml(matchHint)}</span>` : ""}
             <p class="recipe-card-ings">${
-              ingPreview ? escapeHtml(ingPreview) : "点击查看或补全材料"
+              ingPreview
+                ? escapeHtml(ingPreview)
+                : isFamily
+                  ? "点击查看或补全材料"
+                  : "点击查看详情"
             }</p>
           </div>
         </article>
@@ -404,6 +610,7 @@ function renderRecipeGrid() {
 }
 
 async function ensureWishlistRecipesLoaded() {
+  if (state.role !== "family") return;
   const items = state.wishlist.items || [];
   const missing = items
     .map((i) => i.recipeId)
@@ -424,6 +631,8 @@ async function ensureWishlistRecipesLoaded() {
 }
 
 function renderWishlistPane() {
+  if (state.role !== "family") return;
+
   const items = state.wishlist.items || [];
   const feedBadgeText = document.getElementById("feed-badge-text");
   if (feedBadgeText) {
@@ -432,8 +641,10 @@ function renderWishlistPane() {
 
   document.getElementById("wishlist-count-pill").textContent = `${items.length} 道`;
   const mobileBadge = document.getElementById("mobile-wishlist-badge");
-  mobileBadge.textContent = String(items.length);
-  mobileBadge.classList.toggle("hidden", items.length === 0);
+  if (mobileBadge) {
+    mobileBadge.textContent = String(items.length);
+    mobileBadge.classList.toggle("hidden", items.length === 0);
+  }
 
   const dishesEl = document.getElementById("wishlist-dishes");
   if (items.length === 0) {
@@ -518,6 +729,8 @@ function renderWishlistPane() {
     return;
   }
 
+  const sourcingItems = state.sourcing?.items || [];
+
   const renderGroup = (title, groups) => {
     if (groups.length === 0) return "";
     return `
@@ -525,6 +738,11 @@ function renderWishlistPane() {
       ${groups
         .map((g) => {
           const checked = Boolean(checkedMap[g.key]);
+          const srcMatch = findSourcingForIngredient(g.name, sourcingItems);
+          const srcText =
+            srcMatch && (srcMatch.channel || srcMatch.shopOrBrand)
+              ? [srcMatch.channel, srcMatch.shopOrBrand].filter(Boolean).join(" · ")
+              : "";
           return `
             <div class="pantry-item-row ${checked ? "checked" : ""}" data-toggle-pantry="${escapeHtml(
               g.key
@@ -536,6 +754,11 @@ function renderWishlistPane() {
                   <span class="pantry-item-amount">${escapeHtml(g.totalText)}</span>
                 </div>
                 <div class="pantry-item-sources">${escapeHtml(g.detailText)}</div>
+                ${
+                  srcText
+                    ? `<div class="pantry-item-sourcing">📍 常买渠道：${escapeHtml(srcText)}</div>`
+                    : ""
+                }
               </div>
             </div>
           `;
@@ -576,10 +799,211 @@ function renderWishlistPane() {
     customHtml;
 }
 
+function getFilteredSourcingItems() {
+  const items = state.sourcing?.items || [];
+  const q = state.sourcingSearch.trim().toLowerCase();
+  const f = state.sourcingFilter;
+
+  return items.filter((item) => {
+    if (f === "must" && item.rating !== "must") return false;
+    if (f === "cat:main" && item.category !== "main") return false;
+    if (f === "cat:seasoning" && item.category !== "seasoning") return false;
+    if (f === "cat:other" && item.category !== "other") return false;
+    if (f.startsWith("chan:")) {
+      const targetChan = f.slice(5);
+      if ((item.channel || "").trim() !== targetChan) return false;
+    }
+    if (q) {
+      const hay = [
+        item.name,
+        item.channel,
+        item.shopOrBrand,
+        item.priceNote,
+        item.note,
+        item.linkOrCode
+      ]
+        .join(" ")
+        .toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+function renderSourcingView() {
+  const items = state.sourcing?.items || [];
+  const countBadge = document.getElementById("sourcing-count-badge");
+  if (countBadge) countBadge.textContent = String(items.length);
+  const mobileSrcBadge = document.getElementById("mobile-sourcing-badge");
+  if (mobileSrcBadge) {
+    mobileSrcBadge.textContent = String(items.length);
+    mobileSrcBadge.classList.toggle("hidden", items.length === 0);
+  }
+
+  const filterListEl = document.getElementById("sourcing-filter-list");
+  if (filterListEl) {
+    const channels = Array.from(
+      new Set(items.map((x) => (x.channel || "").trim()).filter(Boolean))
+    );
+    const baseFilters = [
+      { key: "all", label: `全部 (${items.length})` },
+      { key: "must", label: "⭐ 无限回购" },
+      { key: "cat:main", label: "🥩 好食材" },
+      { key: "cat:seasoning", label: "🧂 好调料" },
+      { key: "cat:other", label: "🧀 干货其他" }
+    ];
+    const channelFilters = channels.map((ch) => ({
+      key: `chan:${ch}`,
+      label: `📍 ${ch}`
+    }));
+
+    filterListEl.innerHTML = [...baseFilters, ...channelFilters]
+      .map(
+        (f) =>
+          `<button type="button" class="tag-chip ${
+            state.sourcingFilter === f.key ? "active" : ""
+          }" data-src-filter="${escapeHtml(f.key)}">${escapeHtml(f.label)}</button>`
+      )
+      .join("");
+  }
+
+  const filtered = getFilteredSourcingItems();
+  const countLabel = document.getElementById("sourcing-count-label");
+  if (countLabel) {
+    countLabel.textContent = `显示 ${filtered.length} / ${items.length} 条好物记录`;
+  }
+  const hasFilters = Boolean(state.sourcingSearch.trim()) || state.sourcingFilter !== "all";
+  document
+    .getElementById("sourcing-clear-filters-btn")
+    ?.classList.toggle("hidden", !hasFilters);
+
+  const listEl = document.getElementById("sourcing-list-container");
+  if (!listEl) return;
+
+  if (items.length === 0) {
+    listEl.innerHTML = `
+      <div class="empty-state-card">
+        <div>${getAmeibaoSvg({ mood: "empty", size: 112 })}</div>
+        <h3>还没有记录买菜好物渠道哦</h3>
+        <p class="muted-text">${
+          state.role === "family"
+            ? "记录经常回购的好食材、好调料是从山姆、盒马、淘宝还是菜市场哪家摊位买的，做菜买菜再也不迷路！"
+            : "主人还没有整理买菜好物渠道心得呢～"
+        }</p>
+        ${
+          state.role === "family"
+            ? '<div class="empty-state-actions"><button type="button" class="btn btn-warm" id="empty-add-sourcing-btn">+ 记第一条好物渠道</button></div>'
+            : ""
+        }
+      </div>
+    `;
+    return;
+  }
+
+  if (filtered.length === 0) {
+    listEl.innerHTML = `
+      <div class="empty-state-card">
+        <div>${getAmeibaoSvg({ mood: "empty", size: 108 })}</div>
+        <h3>没有找到匹配的买菜好物</h3>
+        <p class="muted-text">换个渠道或名称关键词试试吧～</p>
+        <div class="empty-state-actions">
+          <button type="button" class="btn btn-ice" id="empty-reset-sourcing-btn">查看全部好物</button>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  const catEmoji = { main: "🥩", seasoning: "🧂", other: "🧀" };
+  const ratingMeta = {
+    must: { label: "⭐ 无限回购", cls: "must" },
+    good: { label: "👍 稳定好用", cls: "good" },
+    try: { label: "📝 备选待试", cls: "try" }
+  };
+  const isFamily = state.role === "family";
+
+  listEl.innerHTML = filtered
+    .map((item) => {
+      const rm = ratingMeta[item.rating] || ratingMeta.must;
+      const emoji = catEmoji[item.category] || "🛒";
+      const isHttpUrl = /^https?:\/\//i.test(item.linkOrCode || "");
+      return `
+        <article class="sourcing-card">
+          <div class="sourcing-card-top">
+            <div class="sourcing-card-title-row">
+              <h3 class="sourcing-card-title">${emoji} ${escapeHtml(item.name)}</h3>
+              <span class="sourcing-rating-badge ${rm.cls}">${rm.label}</span>
+            </div>
+            ${
+              item.channel
+                ? `<span class="sourcing-channel-pill">📍 ${escapeHtml(item.channel)}</span>`
+                : ""
+            }
+          </div>
+
+          ${
+            item.shopOrBrand || item.priceNote
+              ? `
+                <div class="sourcing-meta-row">
+                  ${item.shopOrBrand ? `<span>🏪 ${escapeHtml(item.shopOrBrand)}</span>` : ""}
+                  ${
+                    item.priceNote
+                      ? `<span class="sourcing-price-tag">💰 ${escapeHtml(item.priceNote)}</span>`
+                      : ""
+                  }
+                </div>
+              `
+              : ""
+          }
+
+          ${
+            item.note
+              ? `<div class="sourcing-note-box">💡 ${escapeHtml(item.note)}</div>`
+              : ""
+          }
+
+          <div class="sourcing-card-actions">
+            <div class="sourcing-action-left">
+              ${
+                isHttpUrl
+                  ? `<a class="mini-pill-btn" href="${escapeHtml(
+                      item.linkOrCode
+                    )}" target="_blank" rel="noopener noreferrer">🔗 直达链接</a>`
+                  : ""
+              }
+              <button type="button" class="mini-pill-btn" data-copy-sourcing="${escapeHtml(
+                item.id
+              )}">📋 复制信息</button>
+              <button type="button" class="mini-pill-btn" data-search-recipe-from-src="${escapeHtml(
+                item.name
+              )}">🍳 搜相关菜谱</button>
+            </div>
+            ${
+              isFamily
+                ? `
+                  <div class="sourcing-action-right">
+                    <button type="button" class="mini-link-btn" data-edit-sourcing="${escapeHtml(
+                      item.id
+                    )}">✏️ 编辑</button>
+                    <button type="button" class="mini-link-btn danger" data-delete-sourcing="${escapeHtml(
+                      item.id
+                    )}">🗑️ 删除</button>
+                  </div>
+                `
+                : ""
+            }
+          </div>
+        </article>
+      `;
+    })
+    .join("");
+}
+
 function renderAll() {
   renderFilterChips();
   renderRecipeGrid();
   renderWishlistPane();
+  renderSourcingView();
   updateDefaultSpeech();
 }
 
@@ -610,7 +1034,9 @@ async function openRecipeDetail(recipeId) {
 function renderRecipeDetailContent(recipe) {
   if (!recipe) return;
   const container = document.getElementById("recipe-detail-content");
+  const isFamily = state.role === "family";
   const inWish = (state.wishlist.items || []).some((i) => i.recipeId === recipe.id);
+  const sourcingItems = state.sourcing?.items || [];
 
   const heroHtml = recipe.imagePath
     ? `<div class="detail-hero"><img src="${escapeHtml(
@@ -627,21 +1053,35 @@ function renderRecipeDetailContent(recipe) {
     })
     .join("");
 
+  const emptyIngMsg = isFamily
+    ? "还没填哦，开启主厨模式随时补充～"
+    : "暂未记录详细材料";
+
   const renderIngList = (items) => {
     if (!items || items.length === 0) {
-      return '<p class="muted-text">还没填哦，开启主厨模式随时补充～</p>';
+      return `<p class="muted-text">${emptyIngMsg}</p>`;
     }
     return `<div class="ing-pill-list">${items
-      .map(
-        (ing) => `
+      .map((ing) => {
+        const match = findSourcingForIngredient(ing.name, sourcingItems);
+        const channelBadge =
+          match && match.channel
+            ? `<button type="button" class="ing-source-pill" data-jump-sourcing="${escapeHtml(
+                match.id
+              )}" title="查看买菜渠道心得">🛒 ${escapeHtml(match.channel)}</button>`
+            : "";
+        return `
           <div class="ing-row-item">
             <button type="button" class="ing-search-link" data-search-ing="${escapeHtml(
               ing.name
             )}" title="搜搜还有哪些菜用到它">${escapeHtml(ing.name)}</button>
-            <span class="ing-amount-tag">${escapeHtml(ing.amount || "适量")}</span>
+            <div class="detail-ing-right">
+              ${channelBadge}
+              <span class="ing-amount-tag">${escapeHtml(ing.amount || "适量")}</span>
+            </div>
           </div>
-        `
-      )
+        `;
+      })
       .join("")}</div>`;
   };
 
@@ -657,7 +1097,11 @@ function renderRecipeDetailContent(recipe) {
             `
           )
           .join("")}</ol>`
-      : '<p class="muted-text">还没记录具体做法步骤。</p>';
+      : `<p class="muted-text">${
+          isFamily ? "还没记录具体做法步骤。" : "暂未记录具体做法步骤。"
+        }</p>`;
+
+  const wakeLockSupported = "wakeLock" in navigator;
 
   container.innerHTML = `
     ${heroHtml}
@@ -673,13 +1117,26 @@ function renderRecipeDetailContent(recipe) {
     </div>
 
     <div class="detail-actions-bar">
-      <button type="button" class="btn ${inWish ? "btn-danger-soft" : "btn-primary"}" data-detail-wish="${escapeHtml(
-        recipe.id
-      )}">
-        ${inWish ? "♥ 已在想吃清单（点击移出）" : "💛 加入想吃清单"}
-      </button>
       ${
-        state.chefMode
+        isFamily
+          ? `
+            <button type="button" class="btn ${inWish ? "btn-danger-soft" : "btn-primary"}" data-detail-wish="${escapeHtml(
+              recipe.id
+            )}">
+              ${inWish ? "♥ 已在想吃清单（点击移出）" : "💛 加入想吃清单"}
+            </button>
+          `
+          : ""
+      }
+      ${
+        wakeLockSupported
+          ? `<button type="button" id="detail-wakelock-btn" class="btn btn-ghost btn-sm wakelock-btn ${
+              state.wakeLock.active ? "active" : ""
+            }">${state.wakeLock.active ? "🔆 屏幕常亮中" : "💡 做菜常亮"}</button>`
+          : ""
+      }
+      ${
+        isFamily && state.chefMode
           ? `
             <button type="button" class="btn btn-ice" data-detail-edit="${escapeHtml(
               recipe.id
@@ -724,6 +1181,7 @@ function renderRecipeDetailContent(recipe) {
 function resetEditorState(recipe = null) {
   state.editor = {
     id: recipe?.id || null,
+    dirty: false,
     tags: new Set(recipe?.tags || []),
     imageBase64: null,
     imageExt: "jpg",
@@ -760,6 +1218,7 @@ function resetEditorState(recipe = null) {
 }
 
 async function openEditorForRecipe(recipeId = null) {
+  if (state.role !== "family") return;
   if (!recipeId) {
     resetEditorState(null);
     openModal("recipe-editor-modal");
@@ -848,7 +1307,15 @@ function renderEditorIngredients(kind) {
             data-ing-idx="${idx}"
             data-ing-field="amount"
           />
-          <button type="button" class="row-remove-btn" data-remove-ing="${kind}" data-idx="${idx}" aria-label="删除行">✕</button>
+          <div class="row-actions-group">
+            <button type="button" class="row-move-btn" data-move-ing-up="${kind}" data-idx="${idx}" aria-label="上移" ${
+              idx === 0 ? "disabled" : ""
+            }>↑</button>
+            <button type="button" class="row-move-btn" data-move-ing-down="${kind}" data-idx="${idx}" aria-label="下移" ${
+              idx === list.length - 1 ? "disabled" : ""
+            }>↓</button>
+            <button type="button" class="row-remove-btn" data-remove-ing="${kind}" data-idx="${idx}" aria-label="删除行">✕</button>
+          </div>
         </div>
       `
     )
@@ -867,7 +1334,15 @@ function renderEditorSteps() {
             placeholder="写下第 ${idx + 1} 步做法…"
             data-step-idx="${idx}"
           >${escapeHtml(step)}</textarea>
-          <button type="button" class="row-remove-btn" data-remove-step="${idx}" aria-label="删除步骤">✕</button>
+          <div class="row-actions-group">
+            <button type="button" class="row-move-btn" data-move-step-up="${idx}" aria-label="上移步骤" ${
+              idx === 0 ? "disabled" : ""
+            }>↑</button>
+            <button type="button" class="row-move-btn" data-move-step-down="${idx}" aria-label="下移步骤" ${
+              idx === state.editor.steps.length - 1 ? "disabled" : ""
+            }>↓</button>
+            <button type="button" class="row-remove-btn" data-remove-step="${idx}" aria-label="删除步骤">✕</button>
+          </div>
         </div>
       `
     )
@@ -915,6 +1390,7 @@ async function saveEditorRecipe(continueNext = false) {
     if (res.recipe) state.recipeCache.set(res.recipe.id, res.recipe);
     if (res.index) state.index = res.index;
     if (res.wishlist) state.wishlist = res.wishlist;
+    state.editor.dirty = false;
     persistLocalSnapshot();
     renderAll();
 
@@ -935,6 +1411,81 @@ async function saveEditorRecipe(continueNext = false) {
   }
 }
 
+function renderSourcingPickerStates() {
+  document.querySelectorAll("[data-src-cat]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.srcCat === state.sourcingEditor.category);
+  });
+  document.querySelectorAll("[data-src-rating]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.srcRating === state.sourcingEditor.rating);
+  });
+}
+
+function openSourcingEditor(item = null) {
+  if (state.role !== "family") return;
+  state.sourcingEditor = {
+    id: item?.id || null,
+    dirty: false,
+    category: item?.category || "main",
+    rating: item?.rating || "must"
+  };
+
+  document.getElementById("sourcing-editor-title").textContent = item
+    ? `✏️ 编辑好物：${item.name}`
+    : "🛒 记录买菜好物渠道";
+  document.getElementById("sourcing-name").value = item?.name || "";
+  document.getElementById("sourcing-channel").value = item?.channel || "";
+  document.getElementById("sourcing-shop").value = item?.shopOrBrand || "";
+  document.getElementById("sourcing-price").value = item?.priceNote || "";
+  document.getElementById("sourcing-link").value = item?.linkOrCode || "";
+  document.getElementById("sourcing-note").value = item?.note || "";
+  renderSourcingPickerStates();
+  openModal("sourcing-editor-modal");
+  setTimeout(() => {
+    document.getElementById("sourcing-name")?.focus();
+  }, 50);
+}
+
+async function saveSourcingForm() {
+  const name = document.getElementById("sourcing-name").value.trim();
+  if (!name) {
+    showToast("请填上食材或调料名称哦～");
+    document.getElementById("sourcing-name").focus();
+    return;
+  }
+
+  const payload = {
+    name,
+    category: state.sourcingEditor.category,
+    channel: document.getElementById("sourcing-channel").value.trim(),
+    shopOrBrand: document.getElementById("sourcing-shop").value.trim(),
+    priceNote: document.getElementById("sourcing-price").value.trim(),
+    linkOrCode: document.getElementById("sourcing-link").value.trim(),
+    rating: state.sourcingEditor.rating,
+    note: document.getElementById("sourcing-note").value.trim()
+  };
+
+  const btn = document.getElementById("save-sourcing-btn");
+  btn.disabled = true;
+  btn.textContent = "保存中…";
+
+  try {
+    const res = state.sourcingEditor.id
+      ? await api.updateSourcing(state.sourcingEditor.id, payload)
+      : await api.createSourcing(payload);
+    if (res.sourcing) state.sourcing = res.sourcing;
+    state.sourcingEditor.dirty = false;
+    persistLocalSnapshot();
+    renderAll();
+    closeModal("sourcing-editor-modal");
+    showToast(`已记录好物渠道：${name}`);
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "保存好物渠道";
+  }
+}
+
 function renderSettingsModal() {
   const toggleBtn = document.getElementById("settings-chef-toggle");
   toggleBtn.textContent = state.chefMode ? "已开启主厨模式（点此关闭）" : "开启主厨模式";
@@ -943,7 +1494,14 @@ function renderSettingsModal() {
   document.getElementById("sync-mode-label").textContent =
     state.mode === "github"
       ? "当前已连接 GitHub 私有仓库（密码仅在云端验证）"
-      : "当前运行在本地体验模式（数据保存在本地 .local-db）";
+      : "当前运行在本地存储模式（数据保存在本地目录）";
+
+  const guestLabel = document.getElementById("guest-status-label");
+  if (guestLabel) {
+    guestLabel.textContent = state.guestEnabled
+      ? "👀 访客只读密码：已开启（朋友可用访客密码浏览菜谱与好物）"
+      : "👀 访客只读密码：未开启（可在环境变量配置 GUEST_PASSWORD）";
+  }
 
   state.tagManagerDraft = (state.index.tags || []).map((t) => ({
     ...t,
@@ -1013,14 +1571,18 @@ async function commitTagManagerChanges(renameMap = {}) {
 
 function persistLocalSnapshot() {
   saveOfflineSnapshot({
+    role: state.role,
+    guestEnabled: state.guestEnabled,
     mode: state.mode,
     index: state.index,
     wishlist: state.wishlist,
+    sourcing: state.sourcing,
     savedAt: Date.now()
   });
 }
 
 async function toggleWishlistItem(recipeId) {
+  if (state.role !== "family") return;
   const inWish = (state.wishlist.items || []).some((i) => i.recipeId === recipeId);
   try {
     const res = inWish
@@ -1049,6 +1611,7 @@ async function toggleWishlistItem(recipeId) {
 }
 
 async function handleCookDish(recipeId) {
+  if (state.role !== "family") return;
   try {
     const res = await api.markCooked(recipeId);
     if (res.wishlist) state.wishlist = res.wishlist;
@@ -1068,18 +1631,24 @@ async function handleCookDish(recipeId) {
 
 async function loadInitialWorkspace() {
   const cached = loadOfflineSnapshot();
-  if (cached?.index && cached?.wishlist) {
+  if (cached?.index && cached?.role === state.role) {
     state.index = cached.index;
-    state.wishlist = cached.wishlist;
+    state.wishlist = cached.wishlist || state.wishlist;
+    state.sourcing = cached.sourcing || { items: [] };
     state.mode = cached.mode || state.mode;
+    state.guestEnabled = Boolean(cached.guestEnabled ?? state.guestEnabled);
     renderAppShell();
   }
 
   try {
     const data = await api.bootstrap();
+    state.role = data.role === "guest" ? "guest" : "family";
+    state.guestEnabled = Boolean(data.guestEnabled);
     state.index = data.index;
-    state.wishlist = data.wishlist;
+    state.wishlist = data.wishlist || state.wishlist;
+    state.sourcing = data.sourcing || { items: [] };
     state.mode = data.mode || state.mode;
+    state.lastSyncAt = Date.now();
     persistLocalSnapshot();
     renderAppShell();
     await ensureWishlistRecipesLoaded();
@@ -1095,6 +1664,35 @@ async function loadInitialWorkspace() {
   }
 }
 
+async function maybeSilentRefresh() {
+  if (!state.authenticated) return;
+  if (document.visibilityState === "hidden") return;
+  if (Date.now() - state.lastSyncAt < SILENT_SYNC_INTERVAL_MS) return;
+  const editorOpen = !document.getElementById("recipe-editor-modal")?.classList.contains("hidden");
+  const srcEditorOpen = !document.getElementById("sourcing-editor-modal")?.classList.contains("hidden");
+  if (editorOpen || srcEditorOpen) return;
+
+  try {
+    const data = await api.bootstrap();
+    state.lastSyncAt = Date.now();
+    state.role = data.role === "guest" ? "guest" : "family";
+    state.guestEnabled = Boolean(data.guestEnabled);
+    state.index = data.index;
+    state.wishlist = data.wishlist || state.wishlist;
+    state.sourcing = data.sourcing || { items: [] };
+    persistLocalSnapshot();
+    applyRoleUi();
+    applyChefModeUi();
+    renderAll();
+    await ensureWishlistRecipesLoaded();
+  } catch (err) {
+    if (err.status === 401) {
+      state.authenticated = false;
+      renderLockScreen();
+    }
+  }
+}
+
 async function initApp() {
   registerServiceWorker();
   try {
@@ -1102,15 +1700,19 @@ async function initApp() {
     state.configured = Boolean(health.configured);
     state.mode = health.mode || "github";
     state.missingEnv = health.missing || [];
+    state.guestEnabled = Boolean(health.guestEnabled);
 
     const authCheck = await api.checkAuth();
     state.authenticated = Boolean(authCheck.authenticated);
+    state.role = authCheck.role === "guest" ? "guest" : "family";
   } catch {
     const cached = loadOfflineSnapshot();
     if (cached?.index) {
       state.authenticated = true;
+      state.role = cached.role === "guest" ? "guest" : "family";
       state.index = cached.index;
-      state.wishlist = cached.wishlist;
+      state.wishlist = cached.wishlist || state.wishlist;
+      state.sourcing = cached.sourcing || { items: [] };
       renderAppShell();
       showToast("当前处于离线浏览模式");
       return;
@@ -1124,26 +1726,44 @@ async function initApp() {
   }
 }
 
+function switchDesktopTab(tab) {
+  state.desktopTab = tab === "sourcing" ? "sourcing" : "recipes";
+  state.mobileTab = state.desktopTab === "sourcing" ? "sourcing" : "catalog";
+  applyRoleUi();
+  applyChefModeUi();
+}
+
 function switchMobileTab(tab) {
   if (tab === "settings") {
+    if (state.role !== "family") return;
     renderSettingsModal();
     openModal("settings-modal");
     return;
   }
+  if (tab === "guest-logout") {
+    handleLogout();
+    return;
+  }
+  if (tab === "wishlist" && state.role !== "family") {
+    return;
+  }
   state.mobileTab = tab;
-  document
-    .getElementById("catalog-pane")
-    .classList.toggle("active-mobile-pane", tab === "catalog");
-  document
-    .getElementById("wishlist-pane")
-    .classList.toggle("active-mobile-pane", tab === "wishlist");
-  document.querySelectorAll(".bottom-nav-item").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.tab === tab);
-  });
+  state.desktopTab = tab === "sourcing" ? "sourcing" : "recipes";
+  applyRoleUi();
   if (tab === "wishlist") {
     ensureWishlistRecipesLoaded();
   }
   applyChefModeUi();
+}
+
+async function handleLogout() {
+  await api.logout();
+  state.authenticated = false;
+  state.role = "family";
+  state.recipeCache.clear();
+  closeModal("settings-modal");
+  closeModal("recipe-detail-modal");
+  renderLockScreen();
 }
 
 function bindEvents() {
@@ -1161,8 +1781,13 @@ function bindEvents() {
     btn.disabled = true;
     btn.textContent = "阿咩豹核对暗号中…";
     try {
-      await api.login(passcode);
+      const loginRes = await api.login(passcode);
       state.authenticated = true;
+      state.role = loginRes.role === "guest" ? "guest" : "family";
+      state.guestEnabled = Boolean(loginRes.guestEnabled);
+      state.desktopTab = "recipes";
+      state.mobileTab = "catalog";
+      state.recipeCache.clear();
       document.getElementById("passcode-input").value = "";
       await loadInitialWorkspace();
     } catch (err) {
@@ -1174,11 +1799,14 @@ function bindEvents() {
     }
   });
 
+  document.getElementById("guest-logout-btn").addEventListener("click", handleLogout);
+
   document.getElementById("island-ameibao-btn").addEventListener("click", () => {
     setSpeechBubble(nextAmeibaoQuote());
   });
 
   const toggleChef = () => {
+    if (state.role !== "family") return;
     state.chefMode = !state.chefMode;
     saveChefMode(state.chefMode);
     applyChefModeUi();
@@ -1199,8 +1827,13 @@ function bindEvents() {
   });
 
   document.getElementById("settings-btn").addEventListener("click", () => {
+    if (state.role !== "family") return;
     renderSettingsModal();
     openModal("settings-modal");
+  });
+
+  document.querySelectorAll(".section-tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => switchDesktopTab(btn.dataset.desktopTab));
   });
 
   document.querySelectorAll(".bottom-nav-item").forEach((btn) => {
@@ -1212,10 +1845,14 @@ function bindEvents() {
   searchInput.addEventListener("input", () => {
     state.search = searchInput.value;
     clearSearchBtn.classList.toggle("hidden", !state.search);
-    renderRecipeGrid();
-    renderFilterChips();
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = setTimeout(() => {
+      renderRecipeGrid();
+      renderFilterChips();
+    }, 120);
   });
   clearSearchBtn.addEventListener("click", () => {
+    clearTimeout(searchDebounceTimer);
     state.search = "";
     searchInput.value = "";
     clearSearchBtn.classList.add("hidden");
@@ -1292,9 +1929,10 @@ function bindEvents() {
       try {
         const res = await api.seedStarters();
         if (res.index) state.index = res.index;
+        if (res.sourcing) state.sourcing = res.sourcing;
         persistLocalSnapshot();
         renderAll();
-        showToast("阿咩豹摆上了 3 道示例菜！");
+        showToast("阿咩豹摆上了示例菜和好物渠道！");
       } catch (err) {
         showToast(err.message);
       }
@@ -1338,6 +1976,7 @@ function bindEvents() {
   });
 
   document.getElementById("wishlist-pane").addEventListener("click", async (e) => {
+    if (state.role !== "family") return;
     const openTarget = e.target.closest("[data-open-recipe]");
     if (openTarget) {
       openRecipeDetail(openTarget.dataset.openRecipe);
@@ -1428,13 +2067,10 @@ function bindEvents() {
   document
     .getElementById("clear-checked-pantry-btn")
     .addEventListener("click", async () => {
+      if (state.role !== "family") return;
       try {
-        const [r1, r2] = await Promise.all([
-          api.checkPantry({ clearChecked: true }),
-          api.mutateCustomItem({ action: "clearChecked" })
-        ]);
-        if (r2.wishlist) state.wishlist = r2.wishlist;
-        else if (r1.wishlist) state.wishlist = r1.wishlist;
+        const res = await api.clearAllCheckedPantry();
+        if (res.wishlist) state.wishlist = res.wishlist;
         persistLocalSnapshot();
         renderWishlistPane();
       } catch (err) {
@@ -1444,6 +2080,7 @@ function bindEvents() {
 
   document.getElementById("custom-item-form").addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (state.role !== "family") return;
     const input = document.getElementById("custom-item-input");
     const text = input.value.trim();
     if (!text) return;
@@ -1458,7 +2095,185 @@ function bindEvents() {
     }
   });
 
+  // Sourcing pane events
+  const srcSearchInput = document.getElementById("sourcing-search-input");
+  const srcClearSearchBtn = document.getElementById("sourcing-clear-search-btn");
+  srcSearchInput.addEventListener("input", () => {
+    state.sourcingSearch = srcSearchInput.value;
+    srcClearSearchBtn.classList.toggle("hidden", !state.sourcingSearch);
+    clearTimeout(sourcingSearchDebounceTimer);
+    sourcingSearchDebounceTimer = setTimeout(() => {
+      renderSourcingView();
+    }, 120);
+  });
+  srcClearSearchBtn.addEventListener("click", () => {
+    clearTimeout(sourcingSearchDebounceTimer);
+    state.sourcingSearch = "";
+    srcSearchInput.value = "";
+    srcClearSearchBtn.classList.add("hidden");
+    renderSourcingView();
+  });
+
+  document.getElementById("sourcing-filter-list").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-src-filter]");
+    if (!btn) return;
+    const val = btn.dataset.srcFilter;
+    state.sourcingFilter = state.sourcingFilter === val && val !== "all" ? "all" : val;
+    renderSourcingView();
+  });
+
+  document.getElementById("sourcing-clear-filters-btn").addEventListener("click", () => {
+    state.sourcingSearch = "";
+    srcSearchInput.value = "";
+    srcClearSearchBtn.classList.add("hidden");
+    state.sourcingFilter = "all";
+    renderSourcingView();
+  });
+
+  document.getElementById("add-sourcing-btn").addEventListener("click", () => {
+    openSourcingEditor(null);
+  });
+
+  document.getElementById("sourcing-list-container").addEventListener("click", async (e) => {
+    if (e.target.closest("#empty-add-sourcing-btn")) {
+      openSourcingEditor(null);
+      return;
+    }
+    if (e.target.closest("#empty-reset-sourcing-btn")) {
+      state.sourcingSearch = "";
+      srcSearchInput.value = "";
+      srcClearSearchBtn.classList.add("hidden");
+      state.sourcingFilter = "all";
+      renderSourcingView();
+      return;
+    }
+
+    const copyBtn = e.target.closest("[data-copy-sourcing]");
+    if (copyBtn) {
+      const id = copyBtn.dataset.copySourcing;
+      const item = (state.sourcing?.items || []).find((x) => x.id === id);
+      if (!item) return;
+      const summaryText = [
+        item.name,
+        item.channel ? `渠道：${item.channel}` : "",
+        item.shopOrBrand ? `店铺/品牌：${item.shopOrBrand}` : "",
+        item.priceNote ? `参考价：${item.priceNote}` : "",
+        item.linkOrCode ? `链接/口令：${item.linkOrCode}` : ""
+      ]
+        .filter(Boolean)
+        .join(" | ");
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(summaryText);
+          showToast("已复制好物渠道信息");
+        } else {
+          showToast(summaryText);
+        }
+      } catch {
+        showToast(summaryText);
+      }
+      return;
+    }
+
+    const searchRecipeBtn = e.target.closest("[data-search-recipe-from-src]");
+    if (searchRecipeBtn) {
+      const kw = searchRecipeBtn.dataset.searchRecipeFromSrc;
+      state.search = kw;
+      searchInput.value = kw;
+      clearSearchBtn.classList.remove("hidden");
+      switchDesktopTab("recipes");
+      renderAll();
+      showToast(`已帮你筛选用到「${kw}」的菜谱`);
+      return;
+    }
+
+    const editBtn = e.target.closest("[data-edit-sourcing]");
+    if (editBtn) {
+      const id = editBtn.dataset.editSourcing;
+      const item = (state.sourcing?.items || []).find((x) => x.id === id);
+      if (item) openSourcingEditor(item);
+      return;
+    }
+
+    const delBtn = e.target.closest("[data-delete-sourcing]");
+    if (delBtn) {
+      const id = delBtn.dataset.deleteSourcing;
+      if (!window.confirm("确定要删除这条买菜好物渠道记录吗？")) return;
+      try {
+        const res = await api.deleteSourcing(id);
+        if (res.sourcing) state.sourcing = res.sourcing;
+        persistLocalSnapshot();
+        renderAll();
+        showToast("已移除该好物渠道记录");
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+  });
+
+  // Sourcing editor modal events
+  const sourcingForm = document.getElementById("sourcing-editor-form");
+  sourcingForm.addEventListener("input", () => {
+    state.sourcingEditor.dirty = true;
+  });
+  document.getElementById("sourcing-category-picker").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-src-cat]");
+    if (!btn) return;
+    state.sourcingEditor.category = btn.dataset.srcCat;
+    state.sourcingEditor.dirty = true;
+    renderSourcingPickerStates();
+  });
+  document.getElementById("sourcing-rating-picker").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-src-rating]");
+    if (!btn) return;
+    state.sourcingEditor.rating = btn.dataset.srcRating;
+    state.sourcingEditor.dirty = true;
+    renderSourcingPickerStates();
+  });
+  document.getElementById("quick-channel-chips").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-pick-channel]");
+    if (!btn) return;
+    document.getElementById("sourcing-channel").value = btn.dataset.pickChannel;
+    state.sourcingEditor.dirty = true;
+  });
+  sourcingForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    saveSourcingForm();
+  });
+
+  // Recipe detail modal events
   document.getElementById("recipe-detail-content").addEventListener("click", async (e) => {
+    if (e.target.closest("#detail-wakelock-btn")) {
+      if (state.wakeLock.active) {
+        await releaseWakeLock();
+        showToast("已关闭做菜常亮");
+      } else {
+        state.wakeLock.wanted = true;
+        const ok = await acquireWakeLock();
+        showToast(ok ? "已开启做菜屏幕常亮 💡" : "当前环境暂时无法锁定屏幕常亮");
+      }
+      return;
+    }
+
+    const srcJumpBtn = e.target.closest("[data-jump-sourcing]");
+    if (srcJumpBtn) {
+      const id = srcJumpBtn.dataset.jumpSourcing;
+      const item = (state.sourcing?.items || []).find((x) => x.id === id);
+      closeModal("recipe-detail-modal");
+      if (item) {
+        state.sourcingSearch = item.name;
+        srcSearchInput.value = item.name;
+        srcClearSearchBtn.classList.remove("hidden");
+        state.sourcingFilter = "all";
+        renderSourcingView();
+        switchDesktopTab("sourcing");
+        showToast(
+          `📍 ${item.name}：${[item.channel, item.shopOrBrand].filter(Boolean).join(" · ")}`
+        );
+      }
+      return;
+    }
+
     const wishBtn = e.target.closest("[data-detail-wish]");
     if (wishBtn) {
       await toggleWishlistItem(wishBtn.dataset.detailWish);
@@ -1525,6 +2340,7 @@ function bindEvents() {
       state.editor.imageBase64 = compressed.base64;
       state.editor.imageExt = compressed.ext;
       state.editor.removeImage = false;
+      state.editor.dirty = true;
       renderEditorPhotoPreview(compressed.dataUrl);
       sizeInfo.textContent = `已优化：${formatBytes(compressed.originalBytes)} → ${formatBytes(
         compressed.compressedBytes
@@ -1537,6 +2353,7 @@ function bindEvents() {
   document.getElementById("remove-photo-btn").addEventListener("click", () => {
     state.editor.imageBase64 = null;
     state.editor.removeImage = true;
+    state.editor.dirty = true;
     document.getElementById("recipe-photo-input").value = "";
     document.getElementById("photo-size-info").textContent = "保存后将移除原照片";
     renderEditorPhotoPreview(null);
@@ -1548,6 +2365,7 @@ function bindEvents() {
     const name = btn.dataset.editorTag;
     if (state.editor.tags.has(name)) state.editor.tags.delete(name);
     else state.editor.tags.add(name);
+    state.editor.dirty = true;
     renderEditorTagsPicker();
   });
 
@@ -1556,6 +2374,7 @@ function bindEvents() {
     const name = input.value.trim();
     if (!name) return;
     state.editor.tags.add(name);
+    state.editor.dirty = true;
     input.value = "";
     renderEditorTagsPicker();
   });
@@ -1580,6 +2399,7 @@ function bindEvents() {
         if (amtInput) amtInput.focus();
       } else if (idx === list.length - 1) {
         list.push({ name: "", amount: "" });
+        state.editor.dirty = true;
         renderEditorIngredients(kind);
         const nextName = editorForm.querySelector(
           `[data-ing-kind="${kind}"][data-ing-idx="${idx + 1}"][data-ing-field="name"]`
@@ -1589,6 +2409,7 @@ function bindEvents() {
     }
   });
   editorForm.addEventListener("input", (e) => {
+    state.editor.dirty = true;
     const ingKind = e.target.dataset.ingKind;
     if (ingKind) {
       const idx = Number(e.target.dataset.ingIdx);
@@ -1603,6 +2424,9 @@ function bindEvents() {
       state.editor.steps[idx] = e.target.value;
     }
   });
+  editorForm.addEventListener("change", () => {
+    state.editor.dirty = true;
+  });
 
   editorForm.addEventListener("click", (e) => {
     const addIng = e.target.closest("[data-add-ing]");
@@ -1610,7 +2434,32 @@ function bindEvents() {
       const kind = addIng.dataset.addIng;
       const list = kind === "main" ? state.editor.mainIngredients : state.editor.seasonings;
       list.push({ name: "", amount: "" });
+      state.editor.dirty = true;
       renderEditorIngredients(kind);
+      return;
+    }
+    const moveIngUp = e.target.closest("[data-move-ing-up]");
+    if (moveIngUp) {
+      const kind = moveIngUp.dataset.moveIngUp;
+      const idx = Number(moveIngUp.dataset.idx);
+      const list = kind === "main" ? state.editor.mainIngredients : state.editor.seasonings;
+      if (idx > 0) {
+        [list[idx - 1], list[idx]] = [list[idx], list[idx - 1]];
+        state.editor.dirty = true;
+        renderEditorIngredients(kind);
+      }
+      return;
+    }
+    const moveIngDown = e.target.closest("[data-move-ing-down]");
+    if (moveIngDown) {
+      const kind = moveIngDown.dataset.moveIngDown;
+      const idx = Number(moveIngDown.dataset.idx);
+      const list = kind === "main" ? state.editor.mainIngredients : state.editor.seasonings;
+      if (idx < list.length - 1) {
+        [list[idx], list[idx + 1]] = [list[idx + 1], list[idx]];
+        state.editor.dirty = true;
+        renderEditorIngredients(kind);
+      }
       return;
     }
     const remIng = e.target.closest("[data-remove-ing]");
@@ -1620,7 +2469,30 @@ function bindEvents() {
       const list = kind === "main" ? state.editor.mainIngredients : state.editor.seasonings;
       list.splice(idx, 1);
       if (list.length === 0) list.push({ name: "", amount: "" });
+      state.editor.dirty = true;
       renderEditorIngredients(kind);
+      return;
+    }
+    const moveStepUp = e.target.closest("[data-move-step-up]");
+    if (moveStepUp) {
+      const idx = Number(moveStepUp.dataset.moveStepUp);
+      if (idx > 0) {
+        const s = state.editor.steps;
+        [s[idx - 1], s[idx]] = [s[idx], s[idx - 1]];
+        state.editor.dirty = true;
+        renderEditorSteps();
+      }
+      return;
+    }
+    const moveStepDown = e.target.closest("[data-move-step-down]");
+    if (moveStepDown) {
+      const idx = Number(moveStepDown.dataset.moveStepDown);
+      const s = state.editor.steps;
+      if (idx < s.length - 1) {
+        [s[idx], s[idx + 1]] = [s[idx + 1], s[idx]];
+        state.editor.dirty = true;
+        renderEditorSteps();
+      }
       return;
     }
     const remStep = e.target.closest("[data-remove-step]");
@@ -1628,6 +2500,7 @@ function bindEvents() {
       const idx = Number(remStep.dataset.removeStep);
       state.editor.steps.splice(idx, 1);
       if (state.editor.steps.length === 0) state.editor.steps.push("");
+      state.editor.dirty = true;
       renderEditorSteps();
       return;
     }
@@ -1646,6 +2519,7 @@ function bindEvents() {
         if (parsed.length === 0) return;
         const existingNonEmpty = state.editor.steps.filter((s) => s.trim());
         state.editor.steps = [...existingNonEmpty, ...parsed];
+        state.editor.dirty = true;
         textarea.value = "";
         document.getElementById("batch-steps-box").classList.add("hidden");
         renderEditorSteps();
@@ -1659,6 +2533,7 @@ function bindEvents() {
         const merged = [...nonEmpty, ...parsed];
         if (kind === "main") state.editor.mainIngredients = merged;
         else state.editor.seasonings = merged;
+        state.editor.dirty = true;
         textarea.value = "";
         document.getElementById(`batch-${kind}-box`).classList.add("hidden");
         renderEditorIngredients(kind);
@@ -1668,6 +2543,7 @@ function bindEvents() {
 
   document.getElementById("add-step-row-btn").addEventListener("click", () => {
     state.editor.steps.push("");
+    state.editor.dirty = true;
     renderEditorSteps();
   });
 
@@ -1743,8 +2619,11 @@ function bindEvents() {
   });
 
   document.getElementById("export-backup-btn").addEventListener("click", async () => {
+    const btn = document.getElementById("export-backup-btn");
+    btn.disabled = true;
+    btn.textContent = "打包备份中…";
     try {
-      const data = await api.exportBackup();
+      const data = await api.exportBackup(true);
       const blob = new Blob([JSON.stringify(data, null, 2)], {
         type: "application/json"
       });
@@ -1754,9 +2633,65 @@ function bindEvents() {
       a.download = `ameibao-recipes-backup-${new Date().toISOString().slice(0, 10)}.json`;
       a.click();
       URL.revokeObjectURL(url);
-      showToast("备份文件已下载");
+      showToast("完整图文备份文件已下载");
     } catch (err) {
       showToast(err.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "导出完整图文备份";
+    }
+  });
+
+  document.getElementById("import-backup-btn").addEventListener("click", () => {
+    document.getElementById("import-backup-input").click();
+  });
+
+  document.getElementById("import-backup-input").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    let parsed;
+    try {
+      const text = await file.text();
+      parsed = JSON.parse(text);
+    } catch {
+      showToast("备份文件无法解析，请确认是有效的 JSON 文件");
+      return;
+    }
+
+    if (!parsed || !Array.isArray(parsed.recipes)) {
+      showToast("备份文件格式不正确，缺少菜谱列表");
+      return;
+    }
+
+    const srcCount = Array.isArray(parsed.sourcing?.items) ? parsed.sourcing.items.length : 0;
+    const imgCount = parsed.images && typeof parsed.images === "object" ? Object.keys(parsed.images).length : 0;
+    const confirmed = window.confirm(
+      `检测到备份包含 ${parsed.recipes.length} 道菜谱、${imgCount} 张照片、${srcCount} 条买菜好物。\n点击「确定」将合并导入（保留现有数据并补充/更新备份内容）。`
+    );
+    if (!confirmed) return;
+
+    const btn = document.getElementById("import-backup-btn");
+    btn.disabled = true;
+    btn.textContent = "恢复中…";
+    try {
+      const res = await api.importBackup(parsed, "merge");
+      if (res.index) state.index = res.index;
+      if (res.wishlist) state.wishlist = res.wishlist;
+      if (res.sourcing) state.sourcing = res.sourcing;
+      state.recipeCache.clear();
+      persistLocalSnapshot();
+      renderAll();
+      renderSettingsModal();
+      showToast(
+        `恢复成功！导入 ${res.importedRecipes || 0} 道菜谱、${res.importedImages || 0} 张照片`
+      );
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "📥 导入恢复备份";
     }
   });
 
@@ -1764,34 +2699,63 @@ function bindEvents() {
     try {
       const res = await api.seedStarters();
       if (res.index) state.index = res.index;
+      if (res.sourcing) state.sourcing = res.sourcing;
       persistLocalSnapshot();
       renderAll();
       showToast(
-        res.addedCount > 0 ? `已放入 ${res.addedCount} 道示例菜！` : "示例菜已经在菜单里啦"
+        res.addedCount > 0 ? `已放入 ${res.addedCount} 道示例菜与好物！` : "示例菜与好物已经在库里啦"
       );
     } catch (err) {
       showToast(err.message);
     }
   });
 
-  document.getElementById("logout-btn").addEventListener("click", async () => {
-    await api.logout();
-    state.authenticated = false;
-    state.recipeCache.clear();
-    closeModal("settings-modal");
-    renderLockScreen();
-  });
+  document.getElementById("logout-btn").addEventListener("click", handleLogout);
 
   document.querySelectorAll("[data-close-modal]").forEach((btn) => {
-    btn.addEventListener("click", () => closeModal(btn.dataset.closeModal));
+    btn.addEventListener("click", () => attemptCloseModal(btn.dataset.closeModal));
   });
   document.querySelectorAll(".modal-backdrop").forEach((backdrop) => {
     backdrop.addEventListener("click", (e) => {
-      if (e.target === backdrop) backdrop.classList.add("hidden");
+      if (e.target === backdrop) attemptCloseModal(backdrop.id);
     });
   });
   document.getElementById("ameibao-celebration").addEventListener("click", (e) => {
     e.currentTarget.classList.add("hidden");
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    const modalOrder = [
+      "sourcing-editor-modal",
+      "recipe-editor-modal",
+      "settings-modal",
+      "recipe-detail-modal"
+    ];
+    for (const id of modalOrder) {
+      const el = document.getElementById(id);
+      if (el && !el.classList.contains("hidden")) {
+        attemptCloseModal(id);
+        break;
+      }
+    }
+  });
+
+  document.addEventListener("visibilitychange", async () => {
+    if (document.visibilityState === "visible") {
+      if (
+        state.wakeLock.wanted &&
+        !state.wakeLock.active &&
+        !document.getElementById("recipe-detail-modal")?.classList.contains("hidden")
+      ) {
+        acquireWakeLock();
+      }
+      await maybeSilentRefresh();
+    }
+  });
+
+  window.addEventListener("focus", () => {
+    maybeSilentRefresh();
   });
 }
 

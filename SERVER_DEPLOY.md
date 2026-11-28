@@ -6,12 +6,12 @@
 
 ## 第 1 步：把项目传到服务器
 
-把电脑上的 `C:\Users\lucif\Documents\ChatGPT\New project\ameibao-recipes` 整个文件夹上传到服务器（比如 `/opt/ameibao-recipes`）。
+把电脑上的 `ameibao-recipes` 整个文件夹上传到服务器（比如 `/opt/ameibao-recipes`）。
 
 - 如果你用 **宝塔 / 1Panel 面板**：文件管理里新建 `/opt/ameibao-recipes`，直接打包成 zip 上传并解压即可。
 - 如果你用 **Windows PowerShell**：
   ```powershell
-  scp -r "C:\Users\lucif\Documents\ChatGPT\New project\ameibao-recipes" root@你的服务器IP:/opt/
+  scp -r ".\ameibao-recipes" root@你的服务器IP:/opt/
   ```
 
 ---
@@ -26,7 +26,7 @@ cp .env.example .env
 nano .env
 ```
 
-把 `.env` 里的 `KITCHEN_PASSWORD=your-family-passcode` 改成你们自己的家庭密码。
+把 `.env` 里的 `KITCHEN_PASSWORD=your-family-passcode` 改成你们自己的家庭密码。如果希望把菜谱分享给爱做菜的朋友看，还可以把 `# GUEST_PASSWORD=...` 取消注释，单独设一个只读访客密码（朋友登录后不能点菜、修改或导出数据）。
 
 - **如果还没有域名**，先直接通过 `IP:端口` 访问：保持 `HOST=0.0.0.0`、`PORT=8788`（记得在服务器安全组/防火墙放行 `8788` 端口）。
 - **如果你有域名准备配 HTTPS**（强烈推荐，iPhone 离线缓存最完整）：`HOST=127.0.0.1` 即可。
@@ -105,4 +105,4 @@ sudo systemctl status ameibao
 
 ## 日常数据备份提示
 
-所有菜谱和压缩后的照片都在 `/opt/ameibao-recipes/kitchen-data/`，随时可以在网页右下角「小厨房设置 -> 导出完整 JSON 备份」，或者把 `kitchen-data` 文件夹打包下载一份留底。
+所有菜谱和压缩后的照片都在 `/opt/ameibao-recipes/kitchen-data/`，随时可以在网页右下角（手机端）或右上角齿轮按钮进入「小厨房设置 -> 导出完整图文备份」（含全部照片 Base64），换新服务器或新仓库时点击「导入恢复备份」即可一键还原；也可以把 `kitchen-data` 文件夹打包下载一份留底。

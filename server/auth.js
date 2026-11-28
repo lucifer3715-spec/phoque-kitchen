@@ -1,7 +1,13 @@
 const COOKIE_NAME = "ameibao_session";
 const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const RATE_WINDOW_MS = 10 * 60 * 1000;
+const RATE_BLOCK_MS = 5 * 60 * 1000;
+const MAX_LOGIN_FAILURES = 8;
+const MAX_RATE_ENTRIES = 2000;
+
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+const loginAttempts = new Map();
 
 function bytesToBase64(bytes) {
   const chunkSize = 0x8000;
@@ -47,10 +53,10 @@ function constantTimeEqual(a, b) {
 
 async function getHmacKey(env) {
   const secretSeed = [
-    "ameibao-session-v1",
+    "ameibao-session-v2",
+    env.AUTH_SECRET || "",
     env.KITCHEN_PASSWORD || "",
-    (env.GITHUB_TOKEN || "local-preview").slice(0, 12),
-    env.AUTH_SECRET || ""
+    env.GITHUB_TOKEN || "local-preview"
   ].join(":");
   const keyBytes = await sha256(secretSeed);
   return crypto.subtle.importKey(
@@ -62,21 +68,43 @@ async function getHmacKey(env) {
   );
 }
 
-export async function verifyPasscode(inputPasscode, env) {
-  const expected = env?.KITCHEN_PASSWORD;
-  if (!expected || typeof inputPasscode !== "string") return false;
-  const [inputHash, expectedHash] = await Promise.all([
-    sha256(inputPasscode),
-    sha256(expected)
-  ]);
-  return constantTimeEqual(inputHash, expectedHash);
+async function computeRoleFingerprint(role, env) {
+  const pwd = role === "guest" ? env?.GUEST_PASSWORD || "" : env?.KITCHEN_PASSWORD || "";
+  const hashBytes = await sha256(`ameibao-fp:${role}:${pwd}`);
+  return toBase64Url(hashBytes).slice(0, 10);
 }
 
-export async function createSessionToken(env) {
+export async function verifyPasscode(inputPasscode, env) {
+  const familyExpected = env?.KITCHEN_PASSWORD;
+  if (!familyExpected || typeof inputPasscode !== "string") {
+    return { ok: false, role: null };
+  }
+  const inputHash = await sha256(inputPasscode);
+  const familyHash = await sha256(familyExpected);
+  if (constantTimeEqual(inputHash, familyHash)) {
+    return { ok: true, role: "family" };
+  }
+
+  const guestExpected = env?.GUEST_PASSWORD;
+  if (typeof guestExpected === "string" && guestExpected.length > 0) {
+    const guestHash = await sha256(guestExpected);
+    if (constantTimeEqual(inputHash, guestHash)) {
+      return { ok: true, role: "guest" };
+    }
+  }
+
+  return { ok: false, role: null };
+}
+
+export async function createSessionToken(env, role = "family") {
+  const safeRole = role === "guest" ? "guest" : "family";
   const nonceBytes = new Uint8Array(8);
   crypto.getRandomValues(nonceBytes);
+  const fp = await computeRoleFingerprint(safeRole, env);
   const payloadObj = {
-    v: 1,
+    v: 2,
+    role: safeRole,
+    fp,
     exp: Date.now() + TOKEN_TTL_MS,
     n: toBase64Url(nonceBytes)
   };
@@ -88,24 +116,104 @@ export async function createSessionToken(env) {
 }
 
 export async function verifySessionToken(token, env) {
-  if (!token || typeof token !== "string" || !env?.KITCHEN_PASSWORD) return false;
+  if (!token || typeof token !== "string" || !env?.KITCHEN_PASSWORD) {
+    return { valid: false, role: null };
+  }
   const parts = token.split(".");
-  if (parts.length !== 2) return false;
+  if (parts.length !== 2) return { valid: false, role: null };
   const [payloadPart, sigPart] = parts;
-  if (!payloadPart || !sigPart) return false;
+  if (!payloadPart || !sigPart) return { valid: false, role: null };
+
   try {
     const key = await getHmacKey(env);
     const sigBytes = fromBase64Url(sigPart);
     const valid = await crypto.subtle.verify("HMAC", key, sigBytes, encoder.encode(payloadPart));
-    if (!valid) return false;
+    if (!valid) return { valid: false, role: null };
+
     const payload = JSON.parse(decoder.decode(fromBase64Url(payloadPart)));
     if (!payload || typeof payload.exp !== "number" || payload.exp <= Date.now()) {
-      return false;
+      return { valid: false, role: null };
     }
-    return true;
+
+    if (payload.v === 1 && !payload.role && !payload.fp) {
+      return { valid: true, role: "family" };
+    }
+
+    const role = payload.role === "guest" ? "guest" : payload.role === "family" ? "family" : null;
+    if (!role) return { valid: false, role: null };
+    if (role === "guest" && !env.GUEST_PASSWORD) {
+      return { valid: false, role: null };
+    }
+
+    const expectedFp = await computeRoleFingerprint(role, env);
+    if (typeof payload.fp !== "string" || payload.fp !== expectedFp) {
+      return { valid: false, role: null };
+    }
+
+    return { valid: true, role };
   } catch {
-    return false;
+    return { valid: false, role: null };
   }
+}
+
+function pruneRateLimitStore(now) {
+  for (const [key, entry] of loginAttempts.entries()) {
+    if (entry.resetAt <= now && entry.blockedUntil <= now) {
+      loginAttempts.delete(key);
+    }
+  }
+  while (loginAttempts.size > MAX_RATE_ENTRIES) {
+    const oldestKey = loginAttempts.keys().next().value;
+    if (oldestKey === undefined) break;
+    loginAttempts.delete(oldestKey);
+  }
+}
+
+export function getClientIp(request) {
+  const cfIp = request.headers.get("CF-Connecting-IP");
+  if (cfIp && cfIp.trim()) return cfIp.trim();
+  const xff = request.headers.get("X-Forwarded-For");
+  if (xff) {
+    const first = xff.split(",")[0].trim();
+    if (first) return first;
+  }
+  return "local";
+}
+
+export function checkLoginRateLimit(clientKey, now = Date.now()) {
+  pruneRateLimitStore(now);
+  const entry = loginAttempts.get(clientKey);
+  if (entry && entry.blockedUntil > now) {
+    return {
+      allowed: false,
+      retryAfterSec: Math.max(1, Math.ceil((entry.blockedUntil - now) / 1000))
+    };
+  }
+  return { allowed: true, retryAfterSec: 0 };
+}
+
+export function recordLoginFailure(clientKey, now = Date.now()) {
+  pruneRateLimitStore(now);
+  let entry = loginAttempts.get(clientKey);
+  if (!entry || (entry.resetAt <= now && entry.blockedUntil <= now)) {
+    entry = { count: 1, resetAt: now + RATE_WINDOW_MS, blockedUntil: 0 };
+  } else {
+    entry.count += 1;
+    if (entry.count >= MAX_LOGIN_FAILURES) {
+      entry.blockedUntil = now + RATE_BLOCK_MS;
+    }
+  }
+  loginAttempts.set(clientKey, entry);
+  const blocked = entry.blockedUntil > now;
+  return {
+    blocked,
+    remaining: Math.max(0, MAX_LOGIN_FAILURES - entry.count),
+    retryAfterSec: blocked ? Math.max(1, Math.ceil((entry.blockedUntil - now) / 1000)) : 0
+  };
+}
+
+export function clearLoginFailures(clientKey) {
+  loginAttempts.delete(clientKey);
 }
 
 export function parseCookies(cookieHeader) {

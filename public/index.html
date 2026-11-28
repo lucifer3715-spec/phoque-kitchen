@@ -28,7 +28,7 @@
     <div class="lock-card">
       <div id="lock-ameibao" class="lock-ameibao-wrap"></div>
       <h1 class="lock-title">阿咩豹的小厨房</h1>
-      <p class="lock-subtitle">输入家庭小暗号，打开你们的私房菜谱与想吃清单</p>
+      <p class="lock-subtitle">输入家庭暗号，打开你们的私房菜谱与买菜好物库</p>
 
       <form id="login-form" class="login-form">
         <div class="passcode-input-wrap">
@@ -37,7 +37,7 @@
             type="password"
             inputmode="text"
             autocomplete="current-password"
-            placeholder="输入家庭密码..."
+            placeholder="输入家庭密码或访客密码..."
             required
           />
           <button
@@ -56,7 +56,7 @@
       </form>
 
       <div id="env-warning" class="env-warning hidden"></div>
-      <p class="lock-hint">密码只用于连接你们的私有云端菜谱，外部人员无法看到任何照片和菜谱。</p>
+      <p class="lock-hint">输入家庭暗号可编辑菜谱与点菜；输入访客密码可只读浏览菜谱与好物渠道。</p>
     </div>
   </main>
 
@@ -68,24 +68,26 @@
         <div class="header-top-row">
           <div class="brand-cluster">
             <span class="brand-name">阿咩豹小厨房</span>
-            <span id="feed-badge" class="feed-badge" title="阿咩豹被投喂次数">
+            <span id="feed-badge" class="feed-badge family-only" title="阿咩豹被投喂次数">
               <svg class="mini-seal-icon" viewBox="0 0 24 22" fill="none" aria-hidden="true">
-                <ellipse cx="12" cy="12" rx="9" ry="8" fill="#FFFFFF"/>
+                <ellipse cx="12" cy="12.5" rx="9" ry="7.8" fill="#FAF3EA" stroke="#5A4B40" stroke-width="1.2"/>
                 <path d="M8 5.5 C7 3, 10 2, 12 3.5 C14 2, 17 3, 16 5.5 Z" fill="#FFFFFF" stroke="#5A4B40" stroke-width="1.2"/>
-                <circle cx="9" cy="11" r="1.4" fill="#2A1F1A"/>
-                <circle cx="15" cy="11" r="1.4" fill="#2A1F1A"/>
-                <ellipse cx="12" cy="13.2" rx="1.2" ry="0.8" fill="#2A1F1A"/>
-                <ellipse cx="7" cy="13.5" rx="1.6" ry="0.9" fill="#F7A7A0"/>
-                <ellipse cx="17" cy="13.5" rx="1.6" ry="0.9" fill="#F7A7A0"/>
+                <ellipse cx="9" cy="8.2" rx="1.2" ry="0.7" fill="#5B524B"/>
+                <ellipse cx="15" cy="8.2" rx="1.2" ry="0.7" fill="#5B524B"/>
+                <path d="M7.8 10.2 Q9 10.7 10.2 10.1" stroke="#2F2722" stroke-width="1.2" stroke-linecap="round"/>
+                <path d="M13.8 10.1 Q15 10.7 16.2 10.2" stroke="#2F2722" stroke-width="1.2" stroke-linecap="round"/>
+                <ellipse cx="12" cy="13.5" rx="4.2" ry="2.4" fill="#9BA0A8"/>
+                <ellipse cx="12" cy="12.1" rx="1.3" ry="0.9" fill="#2C2F34"/>
               </svg>
               <span id="feed-badge-text">已投喂 0 次</span>
             </span>
+            <span id="guest-mode-badge" class="guest-badge guest-only hidden">👀 访客浏览模式</span>
           </div>
           <div class="header-actions">
             <button
               type="button"
               id="chef-mode-btn"
-              class="mode-pill"
+              class="mode-pill family-only"
               aria-pressed="false"
             >
               <span class="mode-dot"></span>
@@ -94,11 +96,19 @@
             <button
               type="button"
               id="settings-btn"
-              class="sky-icon-btn"
+              class="sky-icon-btn family-only"
               title="标签管理与同步设置"
               aria-label="标签管理与同步设置"
             >
               ⚙️
+            </button>
+            <button
+              type="button"
+              id="guest-logout-btn"
+              class="mode-pill guest-only hidden"
+              title="退出访客模式"
+            >
+              🚪 退出
             </button>
           </div>
         </div>
@@ -128,8 +138,32 @@
       </svg>
     </header>
 
-    <!-- 主体双栏/移动单栏区域 -->
-    <main class="workspace-grid">
+    <!-- 桌面端主视图切换胶囊 -->
+    <div class="desktop-section-tabs-wrap">
+      <div class="desktop-section-tabs" role="tablist" aria-label="主视图切换">
+        <button
+          type="button"
+          class="section-tab-btn active"
+          data-desktop-tab="recipes"
+          role="tab"
+          aria-selected="true"
+        >
+          📖 私房菜谱
+        </button>
+        <button
+          type="button"
+          class="section-tab-btn"
+          data-desktop-tab="sourcing"
+          role="tab"
+          aria-selected="false"
+        >
+          🛒 买菜好物 <span id="sourcing-count-badge" class="tab-count-badge">0</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 主体双栏 / 移动单栏区域 -->
+    <main id="workspace-grid" class="workspace-grid">
       <!-- 左栏：菜谱搜索、多标签筛选、菜单列表 -->
       <section id="catalog-pane" class="catalog-pane active-mobile-pane">
         <!-- 搜索栏 + 今天吃啥 -->
@@ -195,7 +229,7 @@
               <button
                 type="button"
                 id="add-recipe-inline-btn"
-                class="btn btn-warm btn-sm chef-only hidden"
+                class="btn btn-warm btn-sm chef-only family-only hidden"
               >
                 + 记一道新菜
               </button>
@@ -207,8 +241,8 @@
         <div id="recipe-list-container" class="recipe-grid"></div>
       </section>
 
-      <!-- 右栏（桌面常驻 / 手机底部第2个Tab）：想吃清单 & 备料汇总 -->
-      <aside id="wishlist-pane" class="wishlist-pane">
+      <!-- 右栏（家庭模式桌面常驻 / 手机底部Tab）：想吃清单 & 备料汇总 -->
+      <aside id="wishlist-pane" class="wishlist-pane family-only">
         <div class="wishlist-panel-card">
           <div class="panel-header">
             <div>
@@ -251,13 +285,68 @@
           </div>
         </div>
       </aside>
+
+      <!-- 买菜好物渠道页（独立桌面视图 / 手机底部 Tab） -->
+      <section id="sourcing-pane" class="sourcing-pane">
+        <div class="sourcing-header-banner">
+          <div>
+            <h2 class="panel-title">🛒 买菜好物 & 渠道本</h2>
+            <p class="panel-sub">记下无限回购的好食材、好调料是从哪家渠道买的，做菜备料不迷路</p>
+          </div>
+          <button
+            type="button"
+            id="add-sourcing-btn"
+            class="btn btn-warm btn-sm family-only hidden"
+          >
+            + 记好物渠道
+          </button>
+        </div>
+
+        <div class="search-toolbar">
+          <div class="search-input-box">
+            <span class="search-icon">🔍</span>
+            <input
+              id="sourcing-search-input"
+              type="search"
+              placeholder="搜食材/调料名、渠道（山姆/盒马/淘宝）、品牌或心得…"
+              autocomplete="off"
+            />
+            <button
+              type="button"
+              id="sourcing-clear-search-btn"
+              class="clear-search-btn hidden"
+              aria-label="清空好物搜索"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+
+        <div class="filter-section">
+          <div class="filter-chips-scroll" id="sourcing-filter-list"></div>
+          <div class="filter-meta-row">
+            <div class="filter-left-meta">
+              <span id="sourcing-count-label" class="muted-text">共 0 条好物记录</span>
+              <button
+                type="button"
+                id="sourcing-clear-filters-btn"
+                class="mini-link-btn hidden"
+              >
+                重置筛选
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div id="sourcing-list-container" class="sourcing-grid"></div>
+      </section>
     </main>
 
     <!-- 主厨模式手机端悬浮记菜按钮 -->
     <button
       type="button"
       id="chef-fab-btn"
-      class="chef-fab chef-only hidden"
+      class="chef-fab chef-only family-only hidden"
       aria-label="记一道新菜"
     >
       <span>＋</span>
@@ -265,30 +354,42 @@
     </button>
 
     <!-- 手机端底部导航栏（含 iPhone Home Indicator 安全区适配） -->
-    <nav class="mobile-bottom-nav" aria-label="主导航">
+    <nav id="mobile-bottom-nav" class="mobile-bottom-nav" aria-label="主导航">
       <button type="button" class="bottom-nav-item active" data-tab="catalog">
         <span class="nav-icon">📖</span>
         <span class="nav-text">逛菜单</span>
       </button>
-      <button type="button" class="bottom-nav-item" data-tab="wishlist">
+      <button type="button" class="bottom-nav-item family-only" data-tab="wishlist">
         <span class="nav-icon">💛</span>
         <span class="nav-text">想吃清单</span>
         <span id="mobile-wishlist-badge" class="nav-badge hidden">0</span>
       </button>
-      <button type="button" class="bottom-nav-item" data-tab="settings">
+      <button type="button" class="bottom-nav-item" data-tab="sourcing">
+        <span class="nav-icon">🛒</span>
+        <span class="nav-text">买菜好物</span>
+        <span id="mobile-sourcing-badge" class="nav-badge badge-ice hidden">0</span>
+      </button>
+      <button type="button" class="bottom-nav-item family-only" data-tab="settings">
         <span class="nav-icon nav-icon-svg" aria-hidden="true">
           <svg width="22" height="20" viewBox="0 0 24 22" fill="none">
             <path d="M6.5 6.5 C5 4, 8 2, 12 3.5 C16 2, 19 4, 17.5 6.5 Z" fill="#FFFFFF" stroke="#5A4B40" stroke-width="1.4"/>
             <rect x="7" y="5.5" width="10" height="2.4" rx="1" fill="#6BA5D4" stroke="#5A4B40" stroke-width="1.2"/>
-            <ellipse cx="12" cy="13.5" rx="8.8" ry="7" fill="#FFFFFF" stroke="#5A4B40" stroke-width="1.5"/>
-            <circle cx="9" cy="12.5" r="1.3" fill="#2A1F1A"/>
-            <circle cx="15" cy="12.5" r="1.3" fill="#2A1F1A"/>
-            <ellipse cx="12" cy="14.5" rx="1.1" ry="0.7" fill="#2A1F1A"/>
-            <ellipse cx="6.8" cy="14.8" rx="1.4" ry="0.8" fill="#F7A7A0"/>
-            <ellipse cx="17.2" cy="14.8" rx="1.4" ry="0.8" fill="#F7A7A0"/>
+            <ellipse cx="12" cy="13.5" rx="8.8" ry="7" fill="#FAF3EA" stroke="#5A4B40" stroke-width="1.5"/>
+            <ellipse cx="9" cy="10" rx="1.1" ry="0.65" fill="#5B524B"/>
+            <ellipse cx="15" cy="10" rx="1.1" ry="0.65" fill="#5B524B"/>
+            <path d="M7.8 11.9 Q9 12.4 10.2 11.8" stroke="#2F2722" stroke-width="1.2" stroke-linecap="round"/>
+            <path d="M13.8 11.8 Q15 12.4 16.2 11.9" stroke="#2F2722" stroke-width="1.2" stroke-linecap="round"/>
+            <ellipse cx="12" cy="15.2" rx="4.2" ry="2.4" fill="#9BA0A8"/>
+            <ellipse cx="12" cy="13.8" rx="1.25" ry="0.85" fill="#2C2F34"/>
+            <ellipse cx="6.8" cy="14.4" rx="1.4" ry="0.8" fill="#F7A7A0" fill-opacity="0.7"/>
+            <ellipse cx="17.2" cy="14.4" rx="1.4" ry="0.8" fill="#F7A7A0" fill-opacity="0.7"/>
           </svg>
         </span>
         <span class="nav-text">小厨房</span>
+      </button>
+      <button type="button" class="bottom-nav-item guest-only hidden" data-tab="guest-logout">
+        <span class="nav-icon">🚪</span>
+        <span class="nav-text">退出访客</span>
       </button>
     </nav>
   </div>
@@ -478,6 +579,116 @@
     </div>
   </div>
 
+  <!-- 买菜好物渠道编辑弹窗 -->
+  <div id="sourcing-editor-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-sheet editor-sheet">
+      <div class="modal-header-bar">
+        <h2 id="sourcing-editor-title">🛒 记录买菜好物渠道</h2>
+        <button type="button" class="modal-close-btn static-close" data-close-modal="sourcing-editor-modal" aria-label="关闭">
+          ✕
+        </button>
+      </div>
+
+      <form id="sourcing-editor-form" class="editor-form">
+        <div class="field-group">
+          <label class="field-label" for="sourcing-name">食材 / 调料名称 *</label>
+          <input
+            id="sourcing-name"
+            type="text"
+            maxlength="50"
+            placeholder="例如：牛腱子、匈牙利红甜椒粉、薄盐生抽"
+            required
+          />
+        </div>
+
+        <div class="field-group">
+          <label class="field-label">分类</label>
+          <div class="segmented-choice-row" id="sourcing-category-picker">
+            <button type="button" class="tag-chip active" data-src-cat="main">🥩 好食材</button>
+            <button type="button" class="tag-chip" data-src-cat="seasoning">🧂 好调料</button>
+            <button type="button" class="tag-chip" data-src-cat="other">🧀 干货其他</button>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="sourcing-channel">购买渠道</label>
+          <input
+            id="sourcing-channel"
+            type="text"
+            maxlength="30"
+            placeholder="点下方常用渠道快填，或直接输入（如：菜市场3号肉摊）"
+          />
+          <div class="quick-channel-chips" id="quick-channel-chips">
+            <button type="button" class="mini-pill-btn" data-pick-channel="山姆会员店">山姆会员店</button>
+            <button type="button" class="mini-pill-btn" data-pick-channel="盒马">盒马</button>
+            <button type="button" class="mini-pill-btn" data-pick-channel="淘宝">淘宝</button>
+            <button type="button" class="mini-pill-btn" data-pick-channel="拼多多">拼多多</button>
+            <button type="button" class="mini-pill-btn" data-pick-channel="京东">京东</button>
+            <button type="button" class="mini-pill-btn" data-pick-channel="麦德龙">麦德龙</button>
+            <button type="button" class="mini-pill-btn" data-pick-channel="菜市场">菜市场</button>
+            <button type="button" class="mini-pill-btn" data-pick-channel="线下超市">线下超市</button>
+          </div>
+        </div>
+
+        <div class="two-col-fields">
+          <div class="field-group">
+            <label class="field-label" for="sourcing-shop">品牌 / 店铺名</label>
+            <input
+              id="sourcing-shop"
+              type="text"
+              maxlength="80"
+              placeholder="如：Member's Mark / 某宝老字号"
+            />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="sourcing-price">参考价 & 规格</label>
+            <input
+              id="sourcing-price"
+              type="text"
+              maxlength="60"
+              placeholder="如：约 98元 / 1.5kg"
+            />
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label">回购评级</label>
+          <div class="segmented-choice-row" id="sourcing-rating-picker">
+            <button type="button" class="tag-chip active" data-src-rating="must">⭐ 无限回购</button>
+            <button type="button" class="tag-chip" data-src-rating="good">👍 稳定好用</button>
+            <button type="button" class="tag-chip" data-src-rating="try">📝 备选待试</button>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="sourcing-link">商品链接 / 口令 / 货号（选填）</label>
+          <input
+            id="sourcing-link"
+            type="text"
+            maxlength="300"
+            placeholder="贴上网址、淘口令或山姆/菜场摊位号，买菜时一键复制直达"
+          />
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="sourcing-note">选购心得 / 避坑备忘</label>
+          <textarea
+            id="sourcing-note"
+            rows="2"
+            maxlength="300"
+            placeholder="比如：选带雪花纹的那一款；这家酱油鲜味正但不咸…"
+          ></textarea>
+        </div>
+
+        <div class="editor-footer-actions">
+          <button type="submit" id="save-sourcing-btn" class="btn btn-primary">
+            保存好物渠道
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- 设置与标签管理弹窗 -->
   <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-sheet settings-sheet">
@@ -493,7 +704,7 @@
           <div class="settings-row">
             <div>
               <strong>👨‍🍳 主厨编辑模式</strong>
-              <p class="muted-text">开启后可以新增、修改或删除菜谱；平时关掉更防误触</p>
+              <p class="muted-text">开启后可以新增、修改或删除菜谱与好物渠道；平时关掉更防误触</p>
             </div>
             <button type="button" id="settings-chef-toggle" class="btn btn-ice btn-sm">切换</button>
           </div>
@@ -517,15 +728,18 @@
         <div class="settings-card">
           <div class="settings-row">
             <div>
-              <strong>☁️ 同步与备份</strong>
+              <strong>☁️ 同步、备份与访客分享</strong>
               <p id="sync-mode-label" class="muted-text">正在检查同步方式…</p>
+              <p id="guest-status-label" class="muted-text" style="margin-top:4px;"></p>
             </div>
           </div>
+          <input id="import-backup-input" type="file" accept="application/json,.json" class="sr-only" />
           <div class="settings-btn-grid">
             <button type="button" id="force-refresh-btn" class="btn btn-ice btn-sm">立即从云端刷新</button>
-            <button type="button" id="export-backup-btn" class="btn btn-ghost btn-sm">导出完整 JSON 备份</button>
-            <button type="button" id="seed-starters-btn" class="btn btn-ghost btn-sm">放入 3 道示例菜</button>
-            <button type="button" id="logout-btn" class="btn btn-danger-soft btn-sm">锁定并退出</button>
+            <button type="button" id="export-backup-btn" class="btn btn-ghost btn-sm">导出完整图文备份</button>
+            <button type="button" id="import-backup-btn" class="btn btn-ghost btn-sm">📥 导入恢复备份</button>
+            <button type="button" id="seed-starters-btn" class="btn btn-ghost btn-sm">放入示例菜与好物</button>
+            <button type="button" id="logout-btn" class="btn btn-danger-soft btn-sm" style="grid-column: 1 / -1;">锁定并退出</button>
           </div>
         </div>
 

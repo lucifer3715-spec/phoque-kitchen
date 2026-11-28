@@ -1,12 +1,21 @@
 import {
   buildClearCookieHeader,
   buildSessionCookieHeader,
+  checkLoginRateLimit,
+  clearLoginFailures,
   createSessionToken,
   extractRequestToken,
+  getClientIp,
+  recordLoginFailure,
   verifyPasscode,
   verifySessionToken
 } from "./auth.js";
 import { createGithubStore } from "./github-store.js";
+import {
+  createEmptyWishlist,
+  isValidEntityId,
+  isValidImagePath
+} from "./store-shared.js";
 
 function jsonResponse(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
@@ -27,25 +36,19 @@ async function readJsonBody(request) {
   }
 }
 
-function isValidRecipeId(id) {
-  return /^[a-zA-Z0-9_-]{3,80}$/.test(String(id || ""));
-}
-
-function isValidImagePath(filePath) {
-  return /^data\/images\/[a-zA-Z0-9_.-]+$/.test(String(filePath || "")) && !filePath.includes("..");
-}
-
 function resolveStore(env, injectedStore) {
   if (injectedStore) return injectedStore;
   return createGithubStore(env);
 }
 
 function checkEnvConfig(env, injectedStore) {
+  const guestEnabled = Boolean(env.GUEST_PASSWORD);
   if (injectedStore) {
     return {
       configured: Boolean(env.KITCHEN_PASSWORD),
       mode: "local",
-      missing: env.KITCHEN_PASSWORD ? [] : ["KITCHEN_PASSWORD"]
+      missing: env.KITCHEN_PASSWORD ? [] : ["KITCHEN_PASSWORD"],
+      guestEnabled
     };
   }
   const missing = [];
@@ -55,8 +58,33 @@ function checkEnvConfig(env, injectedStore) {
   return {
     configured: missing.length === 0,
     mode: "github",
-    missing
+    missing,
+    guestEnabled
   };
+}
+
+function verifySameOriginCsrf(request, url, method) {
+  if (method !== "POST" && method !== "PUT" && method !== "DELETE") {
+    return null;
+  }
+  const origin = request.headers.get("Origin");
+  if (origin) {
+    try {
+      const originUrl = new URL(origin);
+      if (originUrl.host !== url.host) {
+        return jsonResponse({ ok: false, error: "跨站请求已被拦截" }, 403);
+      }
+    } catch {
+      return jsonResponse({ ok: false, error: "无效的请求来源" }, 403);
+    }
+  }
+  if (method === "POST" || method === "PUT") {
+    const contentType = (request.headers.get("Content-Type") || "").toLowerCase();
+    if (!contentType.includes("application/json")) {
+      return jsonResponse({ ok: false, error: "仅支持 JSON 请求格式" }, 415);
+    }
+  }
+  return null;
 }
 
 export async function handleApiRequest(context, injectedStore = null) {
@@ -67,6 +95,9 @@ export async function handleApiRequest(context, injectedStore = null) {
   const configStatus = checkEnvConfig(env, injectedStore);
 
   try {
+    const csrfErr = verifySameOriginCsrf(request, url, method);
+    if (csrfErr) return csrfErr;
+
     if (method === "GET" && pathname === "/api/health") {
       return jsonResponse({ ok: true, ...configStatus });
     }
@@ -81,14 +112,37 @@ export async function handleApiRequest(context, injectedStore = null) {
           503
         );
       }
+
+      const clientIp = getClientIp(request);
+      const rateLimit = checkLoginRateLimit(clientIp);
+      if (!rateLimit.allowed) {
+        return jsonResponse(
+          {
+            ok: false,
+            error: `尝试次数过多，请 ${rateLimit.retryAfterSec} 秒后再试哦`
+          },
+          429,
+          { "Retry-After": String(rateLimit.retryAfterSec) }
+        );
+      }
+
       const body = await readJsonBody(request);
-      const ok = await verifyPasscode(body?.passcode, env);
-      if (!ok) {
+      const result = await verifyPasscode(body?.passcode, env);
+      if (!result.ok) {
+        recordLoginFailure(clientIp);
         return jsonResponse({ ok: false, error: "暗号不对哦，阿咩豹记错了吗？" }, 401);
       }
-      const token = await createSessionToken(env);
+
+      clearLoginFailures(clientIp);
+      const token = await createSessionToken(env, result.role);
       return jsonResponse(
-        { ok: true, token, mode: configStatus.mode },
+        {
+          ok: true,
+          token,
+          role: result.role,
+          mode: configStatus.mode,
+          guestEnabled: configStatus.guestEnabled
+        },
         200,
         { "Set-Cookie": buildSessionCookieHeader(token, request) }
       );
@@ -104,13 +158,18 @@ export async function handleApiRequest(context, injectedStore = null) {
 
     const isImageEndpoint = method === "GET" && pathname === "/api/image";
     const token = extractRequestToken(request, isImageEndpoint);
-    const authed = await verifySessionToken(token, env);
+    const auth = await verifySessionToken(token, env);
 
     if (method === "GET" && pathname === "/api/auth/check") {
-      return jsonResponse({ ok: true, authenticated: authed, ...configStatus });
+      return jsonResponse({
+        ok: true,
+        authenticated: auth.valid,
+        role: auth.role,
+        ...configStatus
+      });
     }
 
-    if (!authed) {
+    if (!auth.valid) {
       return jsonResponse({ ok: false, error: "需要输入家庭密码解锁才能看菜谱哦" }, 401);
     }
 
@@ -128,7 +187,24 @@ export async function handleApiRequest(context, injectedStore = null) {
 
     if (method === "GET" && pathname === "/api/bootstrap") {
       const data = await store.getBootstrap();
-      return jsonResponse({ ok: true, mode: store.mode, ...data });
+      if (auth.role === "guest") {
+        return jsonResponse({
+          ok: true,
+          mode: store.mode,
+          role: "guest",
+          guestEnabled: configStatus.guestEnabled,
+          index: data.index,
+          wishlist: createEmptyWishlist(),
+          sourcing: data.sourcing
+        });
+      }
+      return jsonResponse({
+        ok: true,
+        mode: store.mode,
+        role: "family",
+        guestEnabled: configStatus.guestEnabled,
+        ...data
+      });
     }
 
     if (isImageEndpoint) {
@@ -147,6 +223,27 @@ export async function handleApiRequest(context, injectedStore = null) {
           "Cache-Control": "private, max-age=31536000, immutable"
         }
       });
+    }
+
+    const recipeMatch = pathname.match(/^\/api\/recipes\/([^/]+)$/);
+    if (recipeMatch && method === "GET") {
+      const id = decodeURIComponent(recipeMatch[1]);
+      if (!isValidEntityId(id)) {
+        return jsonResponse({ ok: false, error: "无效的菜谱 ID" }, 400);
+      }
+      const recipe = await store.getRecipe(id);
+      if (!recipe) {
+        return jsonResponse({ ok: false, error: "找不到这道菜" }, 404);
+      }
+      return jsonResponse({ ok: true, recipe });
+    }
+
+    // 访客仅允许只读菜谱与好物，以下所有写操作与导出导入严格拦截
+    if (auth.role === "guest") {
+      return jsonResponse(
+        { ok: false, error: "当前是访客浏览模式，仅供查看菜谱与好物哦～" },
+        403
+      );
     }
 
     if (method === "POST" && pathname === "/api/seed") {
@@ -175,18 +272,10 @@ export async function handleApiRequest(context, injectedStore = null) {
       return jsonResponse({ ok: true, ...res }, 201);
     }
 
-    const recipeMatch = pathname.match(/^\/api\/recipes\/([^/]+)$/);
     if (recipeMatch) {
       const id = decodeURIComponent(recipeMatch[1]);
-      if (!isValidRecipeId(id)) {
+      if (!isValidEntityId(id)) {
         return jsonResponse({ ok: false, error: "无效的菜谱 ID" }, 400);
-      }
-      if (method === "GET") {
-        const recipe = await store.getRecipe(id);
-        if (!recipe) {
-          return jsonResponse({ ok: false, error: "找不到这道菜" }, 404);
-        }
-        return jsonResponse({ ok: true, recipe });
       }
       if (method === "PUT") {
         const body = await readJsonBody(request);
@@ -208,7 +297,7 @@ export async function handleApiRequest(context, injectedStore = null) {
     if (method === "POST" && pathname === "/api/wishlist/add") {
       const body = await readJsonBody(request);
       const recipeId = String(body?.recipeId || "");
-      if (!isValidRecipeId(recipeId)) {
+      if (!isValidEntityId(recipeId)) {
         return jsonResponse({ ok: false, error: "无效的菜谱 ID" }, 400);
       }
       const note = String(body?.note || "").trim().slice(0, 80);
@@ -219,7 +308,7 @@ export async function handleApiRequest(context, injectedStore = null) {
         }
         const existing = wishlist.items.find((i) => i.recipeId === recipeId);
         if (existing) {
-          existing.note = note || existing.note;
+          existing.note = note;
           existing.title = summary.title;
           existing.imagePath = summary.imagePath;
         } else {
@@ -247,6 +336,11 @@ export async function handleApiRequest(context, injectedStore = null) {
     if (method === "POST" && pathname === "/api/wishlist/check-pantry") {
       const body = await readJsonBody(request);
       const res = await store.mutateWishlist(({ wishlist }) => {
+        if (body?.clearAllChecked) {
+          wishlist.checkedIngredients = {};
+          wishlist.customItems = (wishlist.customItems || []).filter((c) => !c.checked);
+          return;
+        }
         if (body?.clearChecked) {
           wishlist.checkedIngredients = {};
           return;
@@ -295,7 +389,7 @@ export async function handleApiRequest(context, injectedStore = null) {
     if (method === "POST" && pathname === "/api/wishlist/cook") {
       const body = await readJsonBody(request);
       const recipeId = String(body?.recipeId || "");
-      if (!isValidRecipeId(recipeId)) {
+      if (!isValidEntityId(recipeId)) {
         return jsonResponse({ ok: false, error: "无效的菜谱 ID" }, 400);
       }
       const res = await store.mutateWishlist(({ index, wishlist, now }) => {
@@ -313,23 +407,42 @@ export async function handleApiRequest(context, injectedStore = null) {
       return jsonResponse({ ok: true, ...res });
     }
 
-    if (method === "GET" && pathname === "/api/export") {
-      const bootstrap = await store.getBootstrap();
-      const recipes = [];
-      const ids = bootstrap.index.recipes.map((r) => r.id);
-      for (let i = 0; i < ids.length; i += 8) {
-        const batch = await Promise.all(ids.slice(i, i + 8).map((id) => store.getRecipe(id)));
-        for (const r of batch) {
-          if (r) recipes.push(r);
-        }
+    if (method === "POST" && pathname === "/api/sourcing") {
+      const body = await readJsonBody(request);
+      const res = await store.saveSourcingItem({ ...body, id: undefined });
+      return jsonResponse({ ok: true, ...res }, 201);
+    }
+
+    const sourcingMatch = pathname.match(/^\/api\/sourcing\/([^/]+)$/);
+    if (sourcingMatch) {
+      const id = decodeURIComponent(sourcingMatch[1]);
+      if (!isValidEntityId(id)) {
+        return jsonResponse({ ok: false, error: "无效的好物 ID" }, 400);
       }
-      return jsonResponse({
-        ok: true,
-        exportedAt: new Date().toISOString(),
-        tags: bootstrap.index.tags,
-        recipes,
-        wishlist: bootstrap.wishlist
-      });
+      if (method === "PUT") {
+        const body = await readJsonBody(request);
+        const res = await store.saveSourcingItem({ ...body, id });
+        return jsonResponse({ ok: true, ...res });
+      }
+      if (method === "DELETE") {
+        const res = await store.deleteSourcingItem(id);
+        return jsonResponse({ ok: true, ...res });
+      }
+    }
+
+    if (method === "GET" && pathname === "/api/export") {
+      const includeImages = url.searchParams.get("includeImages") !== "0";
+      const backup = await store.exportBackup({ includeImages });
+      return jsonResponse({ ok: true, ...backup });
+    }
+
+    if (method === "POST" && pathname === "/api/import") {
+      const body = await readJsonBody(request);
+      const strategy = body?.strategy === "replace" ? "replace" : "merge";
+      const payload =
+        body?.backup && typeof body.backup === "object" ? body.backup : body;
+      const res = await store.importBackup(payload, { strategy });
+      return jsonResponse({ ok: true, ...res });
     }
 
     return jsonResponse({ ok: false, error: "未找到对应接口" }, 404);

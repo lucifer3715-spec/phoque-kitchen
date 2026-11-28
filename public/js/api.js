@@ -49,9 +49,7 @@ export function clearOfflineData() {
 
 export function buildImageUrl(imagePath) {
   if (!imagePath) return "";
-  const token = getStoredToken();
   const qs = new URLSearchParams({ path: imagePath });
-  if (token) qs.set("t", token);
   return `/api/image?${qs.toString()}`;
 }
 
@@ -91,6 +89,7 @@ export const api = {
     return apiRequest("/api/auth/check");
   },
   async login(passcode) {
+    clearOfflineData();
     const data = await apiRequest("/api/auth/login", {
       method: "POST",
       body: { passcode }
@@ -102,7 +101,7 @@ export const api = {
   },
   async logout() {
     try {
-      await apiRequest("/api/auth/logout", { method: "POST" });
+      await apiRequest("/api/auth/logout", { method: "POST", body: {} });
     } finally {
       clearOfflineData();
     }
@@ -151,6 +150,12 @@ export const api = {
       body: payload
     });
   },
+  clearAllCheckedPantry() {
+    return apiRequest("/api/wishlist/check-pantry", {
+      method: "POST",
+      body: { clearAllChecked: true }
+    });
+  },
   mutateCustomItem(payload) {
     return apiRequest("/api/wishlist/custom-item", {
       method: "POST",
@@ -163,11 +168,34 @@ export const api = {
       body: { recipeId }
     });
   },
-  seedStarters() {
-    return apiRequest("/api/seed", { method: "POST" });
+  createSourcing(payload) {
+    return apiRequest("/api/sourcing", {
+      method: "POST",
+      body: payload
+    });
   },
-  exportBackup() {
-    return apiRequest("/api/export");
+  updateSourcing(id, payload) {
+    return apiRequest(`/api/sourcing/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: payload
+    });
+  },
+  deleteSourcing(id) {
+    return apiRequest(`/api/sourcing/${encodeURIComponent(id)}`, {
+      method: "DELETE"
+    });
+  },
+  seedStarters() {
+    return apiRequest("/api/seed", { method: "POST", body: {} });
+  },
+  exportBackup(includeImages = true) {
+    return apiRequest(`/api/export?includeImages=${includeImages ? "1" : "0"}`);
+  },
+  importBackup(backup, strategy = "merge") {
+    return apiRequest("/api/import", {
+      method: "POST",
+      body: { backup, strategy }
+    });
   }
 };
 
@@ -205,13 +233,19 @@ export async function compressImageFile(file, { maxDim = 1200, quality = 0.82 } 
   try {
     const img = new Image();
     img.src = objectUrl;
-    if (typeof img.decode === "function") {
-      await img.decode();
-    } else {
-      await new Promise((resolve, reject) => {
-        img.onload = resolve;
-        img.onerror = reject;
-      });
+    try {
+      if (typeof img.decode === "function") {
+        await img.decode();
+      } else {
+        await new Promise((resolve, reject) => {
+          img.onload = resolve;
+          img.onerror = reject;
+        });
+      }
+    } catch {
+      throw new Error(
+        "暂无法直接读取该图片格式（如 HEIC），请转为 JPG/PNG 或在 iPhone 上直接上传哦"
+      );
     }
 
     const srcW = img.naturalWidth || img.width;
