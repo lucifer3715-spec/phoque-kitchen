@@ -84,12 +84,13 @@ export function createLocalStore(rootDir) {
     mode: "local",
 
     async readBootstrapRaw() {
-      const [rawIndex, rawWishlist, rawSourcing] = await Promise.all([
+      const [rawIndex, rawWishlist, rawSourcing, rawFridge] = await Promise.all([
         readJsonSafe(resolveSafe("data/index.json")),
         readJsonSafe(resolveSafe("data/wishlist.json")),
-        readJsonSafe(resolveSafe("data/sourcing.json"))
+        readJsonSafe(resolveSafe("data/sourcing.json")),
+        readJsonSafe(resolveSafe("data/fridge.json"))
       ]);
-      return { rawIndex, rawWishlist, rawSourcing };
+      return { rawIndex, rawWishlist, rawSourcing, rawFridge };
     },
 
     async readRecipeRaw(id) {

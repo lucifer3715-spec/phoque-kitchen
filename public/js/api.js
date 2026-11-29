@@ -185,6 +185,46 @@ export const api = {
       method: "DELETE"
     });
   },
+  createFridgeItem(payload) {
+    return apiRequest("/api/fridge/items", {
+      method: "POST",
+      body: payload
+    });
+  },
+  updateFridgeItem(id, payload) {
+    return apiRequest(`/api/fridge/items/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: payload
+    });
+  },
+  deleteFridgeItem(id) {
+    return apiRequest(`/api/fridge/items/${encodeURIComponent(id)}`, {
+      method: "DELETE"
+    });
+  },
+  consumeFridgeItem(payload) {
+    return apiRequest("/api/fridge/consume", {
+      method: "POST",
+      body: payload
+    });
+  },
+  consumeFridgeBatch(entries, recipeTitle = "") {
+    return apiRequest("/api/fridge/consume-batch", {
+      method: "POST",
+      body: { entries, recipeTitle }
+    });
+  },
+  undoFridgeLog(logId) {
+    return apiRequest(`/api/fridge/logs/${encodeURIComponent(logId)}/undo`, {
+      method: "POST",
+      body: {}
+    });
+  },
+  deleteFridgeLog(logId) {
+    return apiRequest(`/api/fridge/logs/${encodeURIComponent(logId)}`, {
+      method: "DELETE"
+    });
+  },
   seedStarters() {
     return apiRequest("/api/seed", { method: "POST", body: {} });
   },

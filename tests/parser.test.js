@@ -3,15 +3,25 @@ import assert from "node:assert/strict";
 import {
   buildPantryKey as frontBuildPantryKey,
   canonicalizeIngredientName as frontCanonicalize,
+  computeFreshnessStatus,
+  computeFridgeStats,
+  findFridgeMatchesForIngredient,
+  findFridgeMatchesForRecipe,
   findSourcingForIngredient,
+  getDefaultFreshDays as frontDefaultFreshDays,
+  inferFoodGroup as frontInferFoodGroup,
   mergePantryIngredients,
   parseBatchIngredients,
   parseBatchSteps,
-  parseNumericAmount
+  parseNumericAmount,
+  parseWeightToGrams as frontParseWeightToGrams
 } from "../public/js/parser.js";
 import {
   buildPantryKey as backBuildPantryKey,
-  canonicalizeIngredientName as backCanonicalize
+  canonicalizeIngredientName as backCanonicalize,
+  getDefaultFreshDays as backDefaultFreshDays,
+  inferFoodGroup as backInferFoodGroup,
+  parseWeightToGrams as backParseWeightToGrams
 } from "../server/store-shared.js";
 
 test("frontend and backend ingredient canonicalization and pantry keys match identically", () => {
@@ -129,4 +139,115 @@ test("batch ingredient and step parsers clean formatting nicely", () => {
   ]);
   const steps = parseBatchSteps("第一步：切块\n2. 炒香\nStep 3: 炖煮");
   assert.deepEqual(steps, ["切块", "炒香", "炖煮"]);
+});
+
+test("parseWeightToGrams, inferFoodGroup, and getDefaultFreshDays match between frontend and backend", () => {
+  const weightCases = [
+    ["500", 500],
+    ["600g", 600],
+    ["1.5kg", 1500],
+    ["一斤半", 750],
+    ["半斤", 250],
+    ["3两", 150],
+    ["2个", null],
+    ["", null],
+    [420, 420]
+  ];
+  for (const [input, expected] of weightCases) {
+    assert.equal(frontParseWeightToGrams(input), expected);
+    assert.equal(backParseWeightToGrams(input), expected);
+  }
+
+  const groupCases = [
+    ["卤牛腱子", "cooked", "red_meat"],
+    ["鸡腿肉", "raw", "poultry_egg"],
+    ["基围虾", "raw", "seafood"],
+    ["菠菜", "raw", "veg_fungi"],
+    ["贝贝南瓜", "raw", "veg_fungi"],
+    ["盒装嫩豆腐", "raw", "soy_dairy"],
+    ["草莓", "raw", "fruit"],
+    ["手工水饺", "raw", "staple"],
+    ["自制凉菜拼盘", "cooked", "cooked_dish"]
+  ];
+  for (const [name, prep, expected] of groupCases) {
+    assert.equal(frontInferFoodGroup(name, prep), expected);
+    assert.equal(backInferFoodGroup(name, prep), expected);
+    assert.equal(
+      frontDefaultFreshDays("chiller", expected, prep, name),
+      backDefaultFreshDays("chiller", expected, prep, name)
+    );
+    assert.equal(
+      frontDefaultFreshDays("freezer", expected, prep, name),
+      backDefaultFreshDays("freezer", expected, prep, name)
+    );
+  }
+});
+
+test("computeFreshnessStatus and recipe matching highlight urgent items", () => {
+  const nowMs = Date.parse("2026-11-30T12:00:00Z");
+  const spinach = {
+    id: "f1",
+    name: "菠菜",
+    zone: "chiller",
+    prepType: "raw",
+    foodGroup: "veg_fungi",
+    storedAt: new Date(nowMs - 6 * 86_400_000).toISOString(),
+    freshDays: 5
+  };
+  const beef = {
+    id: "f2",
+    name: "卤牛腱子",
+    zone: "freezer",
+    prepType: "cooked",
+    foodGroup: "red_meat",
+    storedAt: new Date(nowMs - 10 * 86_400_000).toISOString(),
+    freshDays: 45
+  };
+
+  assert.equal(computeFreshnessStatus(spinach, nowMs).level, "urgent");
+  assert.equal(computeFreshnessStatus(beef, nowMs).level, "fresh");
+
+  assert.equal(findFridgeMatchesForIngredient("牛腱子或牛腩", [spinach, beef], nowMs)[0]?.id, "f2");
+  const recipeMatches = findFridgeMatchesForRecipe(
+    { mainIngredients: ["牛腩", "菠菜"] },
+    [beef, spinach],
+    nowMs
+  );
+  assert.equal(recipeMatches[0]?.id, "f1");
+});
+
+test("computeFridgeStats aggregates 7/30/365 day consumption, weight, and waste rate", () => {
+  const nowMs = Date.parse("2026-11-30T12:00:00Z");
+  const isoAgo = (days) => new Date(nowMs - days * 86_400_000).toISOString();
+  const logs = [
+    { id: "l1", name: "卤牛腱子", foodGroup: "red_meat", action: "eat", grams: 300, actedAt: isoAgo(2) },
+    { id: "l2", name: "西红柿", foodGroup: "veg_fungi", action: "eat", grams: 400, actedAt: isoAgo(5) },
+    { id: "l3", name: "番茄", foodGroup: "veg_fungi", action: "eat", grams: 250, actedAt: isoAgo(15) },
+    { id: "l4", name: "生菜", foodGroup: "veg_fungi", action: "discard", grams: 150, actedAt: isoAgo(20) },
+    { id: "l5", name: "羊排", foodGroup: "red_meat", action: "eat", grams: 1000, actedAt: isoAgo(120) },
+    { id: "l6", name: "旧鸡翅", foodGroup: "poultry_egg", action: "eat", grams: 500, actedAt: isoAgo(420) }
+  ];
+
+  const stats7 = computeFridgeStats(logs, 7, nowMs);
+  assert.equal(stats7.eatCount, 2);
+  assert.equal(stats7.eatGrams, 700);
+  assert.equal(stats7.discardCount, 0);
+  assert.equal(stats7.saveRate, 100);
+
+  const stats30 = computeFridgeStats(logs, 30, nowMs);
+  assert.equal(stats30.eatCount, 3);
+  assert.equal(stats30.eatGrams, 950);
+  assert.equal(stats30.discardCount, 1);
+  assert.equal(stats30.saveRate, 75);
+  assert.equal(stats30.uniqueIngredients, 2); // 西红柿 + 番茄 merged!
+  assert.equal(stats30.topIngredients[0].canon, "番茄");
+  assert.equal(stats30.topIngredients[0].grams, 650);
+
+  const stats365 = computeFridgeStats(logs, 365, nowMs);
+  assert.equal(stats365.eatCount, 4);
+  assert.equal(stats365.eatGrams, 1950);
+
+  const statsAll = computeFridgeStats(logs, 0, nowMs);
+  assert.equal(statsAll.eatCount, 5);
+  assert.equal(statsAll.eatGrams, 2450);
 });

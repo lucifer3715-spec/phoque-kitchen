@@ -155,6 +155,83 @@ test("end-to-end kitchen API: recipes, pantry ghost cleanup, sourcing CRUD, gues
     assert.equal(srcUpdate.status, 200);
     assert.equal(srcUpdate.data.item.channel, "盒马");
 
+    // 5b. Fridge inventory CRUD, partial consume, discard, undo, and batch deduct
+    const frgCreate = await callApi(store, env, "/api/fridge/items", {
+      method: "POST",
+      token: familyToken,
+      body: {
+        name: "卤牛腱子",
+        zone: "freezer",
+        prepType: "cooked",
+        weightText: "800g",
+        quantityNote: "2大块"
+      }
+    });
+    assert.equal(frgCreate.status, 201);
+    const frgBeefId = frgCreate.data.item.id;
+    assert.equal(frgCreate.data.item.grams, 800);
+    assert.equal(frgCreate.data.item.foodGroup, "red_meat");
+
+    // Partial consume 300g -> 500g remains + 1 eat log
+    const frgPartial = await callApi(store, env, "/api/fridge/consume", {
+      method: "POST",
+      token: familyToken,
+      body: { id: frgBeefId, action: "eat", grams: 300, recipeTitle: "凉拌牛腱" }
+    });
+    assert.equal(frgPartial.status, 200);
+    assert.equal(frgPartial.data.fridge.items.length, 1);
+    assert.equal(frgPartial.data.fridge.items[0].grams, 500);
+    assert.equal(frgPartial.data.fridge.logs[0].grams, 300);
+
+    // Consume remaining -> item cleared from stock + 2nd eat log
+    const frgFinish = await callApi(store, env, "/api/fridge/consume", {
+      method: "POST",
+      token: familyToken,
+      body: { id: frgBeefId, action: "eat", clearAll: true }
+    });
+    assert.equal(frgFinish.status, 200);
+    assert.equal(frgFinish.data.fridge.items.length, 0);
+    assert.equal(frgFinish.data.fridge.logs.length, 2);
+    const finishLogId = frgFinish.data.log.id;
+
+    // Undo second consumption -> restores 500g item back to fridge
+    const frgUndo = await callApi(store, env, `/api/fridge/logs/${finishLogId}/undo`, {
+      method: "POST",
+      token: familyToken,
+      body: {}
+    });
+    assert.equal(frgUndo.status, 200);
+    assert.equal(frgUndo.data.fridge.items.length, 1);
+    assert.equal(frgUndo.data.fridge.items[0].grams, 500);
+    assert.equal(frgUndo.data.fridge.logs.length, 1);
+
+    // Add spinach, mark discard, verify logs keep both eat and discard
+    const frgSpinach = await callApi(store, env, "/api/fridge/items", {
+      method: "POST",
+      token: familyToken,
+      body: { name: "菠菜", zone: "chiller", weightText: "300g" }
+    });
+    const spinachId = frgSpinach.data.item.id;
+    const frgDiscard = await callApi(store, env, "/api/fridge/consume", {
+      method: "POST",
+      token: familyToken,
+      body: { id: spinachId, action: "discard", clearAll: true }
+    });
+    assert.equal(frgDiscard.status, 200);
+    assert.equal(frgDiscard.data.fridge.logs[0].action, "discard");
+
+    // Test batch consume
+    const frgBatch = await callApi(store, env, "/api/fridge/consume-batch", {
+      method: "POST",
+      token: familyToken,
+      body: {
+        recipeTitle: "番茄牛腩",
+        entries: [{ id: frgBeefId, action: "eat", grams: 200 }]
+      }
+    });
+    assert.equal(frgBatch.status, 200);
+    assert.equal(frgBatch.data.fridge.items[0].grams, 300);
+
     // 6. Guest login & strict read-only isolation
     const guestLogin = await callApi(store, env, "/api/auth/login", {
       method: "POST",
@@ -164,13 +241,15 @@ test("end-to-end kitchen API: recipes, pantry ghost cleanup, sourcing CRUD, gues
     assert.equal(guestLogin.data.role, "guest");
     const guestToken = guestLogin.data.token;
 
-    // Guest bootstrap hides private wishlist history/feedCount but exposes recipes & sourcing
+    // Guest bootstrap hides private wishlist AND fridge inventory/logs
     const guestBoot = await callApi(store, env, "/api/bootstrap", { token: guestToken });
     assert.equal(guestBoot.status, 200);
     assert.equal(guestBoot.data.role, "guest");
     assert.equal(guestBoot.data.index.recipes.length, 1);
     assert.equal(guestBoot.data.sourcing.items.length, 1);
     assert.equal(guestBoot.data.wishlist.feedCount, 0);
+    assert.equal(guestBoot.data.fridge.items.length, 0);
+    assert.equal(guestBoot.data.fridge.logs.length, 0);
 
     // Guest can read recipe detail & image
     const guestRecipe = await callApi(store, env, `/api/recipes/${recipeId}`, { token: guestToken });
@@ -191,6 +270,13 @@ test("end-to-end kitchen API: recipes, pantry ghost cleanup, sourcing CRUD, gues
       ["POST", "/api/wishlist/add", { recipeId }],
       ["POST", "/api/sourcing", { name: "盐" }],
       ["DELETE", `/api/sourcing/${srcId}`, null],
+      ["POST", "/api/fridge/items", { name: "牛肉" }],
+      ["PUT", `/api/fridge/items/${frgBeefId}`, { name: "牛肉" }],
+      ["DELETE", `/api/fridge/items/${frgBeefId}`, null],
+      ["POST", "/api/fridge/consume", { id: frgBeefId, clearAll: true }],
+      ["POST", "/api/fridge/consume-batch", { entries: [] }],
+      ["POST", `/api/fridge/logs/${finishLogId}/undo`, {}],
+      ["DELETE", `/api/fridge/logs/${finishLogId}`, null],
       ["POST", "/api/seed", {}],
       ["GET", "/api/export", null],
       ["POST", "/api/import", { recipes: [] }]
@@ -220,6 +306,9 @@ test("end-to-end kitchen API: recipes, pantry ghost cleanup, sourcing CRUD, gues
     assert.equal(importRes.status, 200);
     assert.equal(importRes.data.importedRecipes, 1);
     assert.equal(importRes.data.importedImages, 1);
+    assert.equal(importRes.data.fridge.items.length, 1);
+    assert.equal(importRes.data.fridge.items[0].grams, 300);
+    assert.equal(importRes.data.fridge.logs.length, 3);
 
     const restoredImg = await restoreStore.readImage(createRes.data.recipe.imagePath);
     assert.equal(Buffer.from(restoredImg.bytes).toString("base64"), sampleImgBase64);

@@ -152,6 +152,15 @@
         </button>
         <button
           type="button"
+          class="section-tab-btn family-only"
+          data-desktop-tab="fridge"
+          role="tab"
+          aria-selected="false"
+        >
+          🧊 冰箱与统计 <span id="fridge-count-badge" class="tab-count-badge">0</span>
+        </button>
+        <button
+          type="button"
           class="section-tab-btn"
           data-desktop-tab="sourcing"
           role="tab"
@@ -340,6 +349,102 @@
 
         <div id="sourcing-list-container" class="sourcing-grid"></div>
       </section>
+
+      <!-- 冰箱屯粮管理 & 7/30/365天饮食账本（仅家庭权限可见） -->
+      <section id="fridge-pane" class="fridge-pane family-only">
+        <div class="sourcing-header-banner fridge-header-banner">
+          <div>
+            <h2 class="panel-title">🧊 冰箱屯粮 & 饮食账本</h2>
+            <p class="panel-sub">记下冷冻、冷藏与常温食材和重量，久放主动提醒，沉淀 7 天 / 30 天 / 1 年饮食统计</p>
+          </div>
+          <div class="fridge-header-actions">
+            <div class="fridge-subtabs" role="tablist" aria-label="冰箱视图切换">
+              <button type="button" class="mini-pill-btn active" data-fridge-subtab="stock">🧊 现存食材</button>
+              <button type="button" class="mini-pill-btn" data-fridge-subtab="stats">📊 饮食统计</button>
+            </div>
+            <button type="button" id="add-fridge-btn" class="btn btn-warm btn-sm">
+              + 放入食材
+            </button>
+          </div>
+        </div>
+
+        <!-- 子视图 1：现存食材库存 -->
+        <div id="fridge-stock-view">
+          <div id="fridge-zone-summary" class="fridge-zone-summary"></div>
+
+          <div class="search-toolbar">
+            <div class="search-input-box">
+              <span class="search-icon">🔍</span>
+              <input
+                id="fridge-search-input"
+                type="search"
+                placeholder="搜冰箱里的食材、卤味或备忘…"
+                autocomplete="off"
+              />
+              <button
+                type="button"
+                id="fridge-clear-search-btn"
+                class="clear-search-btn hidden"
+                aria-label="清空冰箱搜索"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+
+          <div class="filter-section">
+            <div class="filter-chips-scroll" id="fridge-filter-list"></div>
+            <div class="filter-meta-row">
+              <div class="filter-left-meta">
+                <span id="fridge-count-label" class="muted-text">共 0 样在库食材</span>
+                <button
+                  type="button"
+                  id="fridge-clear-filters-btn"
+                  class="mini-link-btn hidden"
+                >
+                  重置筛选
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div id="fridge-list-container" class="fridge-grid"></div>
+        </div>
+
+        <!-- 子视图 2：饮食统计 & 消耗流水 -->
+        <div id="fridge-stats-view" class="hidden">
+          <div class="stats-toolbar">
+            <div class="filter-chips-scroll" id="fridge-stats-windows">
+              <button type="button" class="tag-chip" data-stats-days="7">近 7 天</button>
+              <button type="button" class="tag-chip active" data-stats-days="30">近 30 天</button>
+              <button type="button" class="tag-chip" data-stats-days="365">近 1 年</button>
+              <button type="button" class="tag-chip" data-stats-days="0">全部累计</button>
+            </div>
+          </div>
+
+          <div id="fridge-stats-cards" class="stats-kpi-grid"></div>
+          <div id="fridge-stats-advice" class="stats-advice-banner hidden"></div>
+
+          <div class="stats-panels-grid">
+            <div class="settings-card">
+              <h3 class="subsection-title">🥗 各类食材摄入占比</h3>
+              <div id="fridge-stats-groups" class="stats-groups-list"></div>
+            </div>
+            <div class="settings-card">
+              <h3 class="subsection-title">🏆 常吃食材 TOP 榜</h3>
+              <div id="fridge-stats-top" class="stats-top-list"></div>
+            </div>
+          </div>
+
+          <div class="settings-card" style="margin-top: 14px;">
+            <div class="subsection-header">
+              <h3 class="subsection-title">📜 近期出库与消耗流水（永久保存）</h3>
+              <span id="fridge-logs-count-label" class="muted-text"></span>
+            </div>
+            <div id="fridge-logs-list" class="fridge-logs-list"></div>
+          </div>
+        </div>
+      </section>
     </main>
 
     <!-- 主厨模式手机端悬浮记菜按钮 -->
@@ -357,16 +462,21 @@
     <nav id="mobile-bottom-nav" class="mobile-bottom-nav" aria-label="主导航">
       <button type="button" class="bottom-nav-item active" data-tab="catalog">
         <span class="nav-icon">📖</span>
-        <span class="nav-text">逛菜单</span>
+        <span class="nav-text">菜单</span>
       </button>
       <button type="button" class="bottom-nav-item family-only" data-tab="wishlist">
         <span class="nav-icon">💛</span>
-        <span class="nav-text">想吃清单</span>
+        <span class="nav-text">想吃</span>
         <span id="mobile-wishlist-badge" class="nav-badge hidden">0</span>
+      </button>
+      <button type="button" class="bottom-nav-item family-only" data-tab="fridge">
+        <span class="nav-icon">🧊</span>
+        <span class="nav-text">冰箱</span>
+        <span id="mobile-fridge-badge" class="nav-badge badge-ice hidden">0</span>
       </button>
       <button type="button" class="bottom-nav-item" data-tab="sourcing">
         <span class="nav-icon">🛒</span>
-        <span class="nav-text">买菜好物</span>
+        <span class="nav-text">好物</span>
         <span id="mobile-sourcing-badge" class="nav-badge badge-ice hidden">0</span>
       </button>
       <button type="button" class="bottom-nav-item family-only" data-tab="settings">
@@ -385,7 +495,7 @@
             <ellipse cx="17.2" cy="14.4" rx="1.4" ry="0.8" fill="#F7A7A0" fill-opacity="0.7"/>
           </svg>
         </span>
-        <span class="nav-text">小厨房</span>
+        <span class="nav-text">厨房</span>
       </button>
       <button type="button" class="bottom-nav-item guest-only hidden" data-tab="guest-logout">
         <span class="nav-icon">🚪</span>
@@ -683,6 +793,205 @@
         <div class="editor-footer-actions">
           <button type="submit" id="save-sourcing-btn" class="btn btn-primary">
             保存好物渠道
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 冰箱食材入库 / 编辑弹窗 -->
+  <div id="fridge-editor-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-sheet editor-sheet">
+      <div class="modal-header-bar">
+        <h2 id="fridge-editor-title">🧊 放入冰箱食材</h2>
+        <button type="button" class="modal-close-btn static-close" data-close-modal="fridge-editor-modal" aria-label="关闭">
+          ✕
+        </button>
+      </div>
+
+      <form id="fridge-editor-form" class="editor-form">
+        <div class="field-group">
+          <label class="field-label" for="fridge-name">食材名称 *</label>
+          <input
+            id="fridge-name"
+            type="text"
+            maxlength="50"
+            placeholder="例如：卤牛腱子、菠菜、肥牛卷、贝贝南瓜"
+            required
+          />
+        </div>
+
+        <div class="two-col-fields">
+          <div class="field-group">
+            <label class="field-label">存放位置</label>
+            <div class="segmented-choice-row" id="fridge-zone-picker">
+              <button type="button" class="tag-chip active" data-frg-zone="chiller">🧊 冷藏室</button>
+              <button type="button" class="tag-chip" data-frg-zone="freezer">❄️ 冷冻室</button>
+              <button type="button" class="tag-chip" data-frg-zone="pantry">🧺 常温</button>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label">生熟形态</label>
+            <div class="segmented-choice-row" id="fridge-prep-picker">
+              <button type="button" class="tag-chip active" data-frg-prep="raw">🥩 生鲜原料</button>
+              <button type="button" class="tag-chip" data-frg-prep="cooked">🍱 熟食/卤味</button>
+              <button type="button" class="tag-chip" data-frg-prep="ready">🥛 开封即食</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label">膳食统计大类（输入菜名会自动匹配，可手动调整）</label>
+          <div class="segmented-choice-row" id="fridge-group-picker"></div>
+        </div>
+
+        <div class="two-col-fields">
+          <div class="field-group">
+            <label class="field-label" for="fridge-weight-input">
+              重量（支持克数加算） <span id="fridge-weight-preview" class="muted-text"></span>
+            </label>
+            <input
+              id="fridge-weight-input"
+              type="text"
+              maxlength="30"
+              placeholder="如：600g、1.5斤、1kg（也可留空）"
+            />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="fridge-qty-input">数量 / 份数备注</label>
+            <input
+              id="fridge-qty-input"
+              type="text"
+              maxlength="30"
+              placeholder="如：2块、1大把、半盒"
+            />
+          </div>
+        </div>
+
+        <div class="two-col-fields">
+          <div class="field-group">
+            <label class="field-label" for="fridge-stored-date">放入日期</label>
+            <input id="fridge-stored-date" type="date" />
+            <div class="quick-channel-chips" id="fridge-quick-dates">
+              <button type="button" class="mini-pill-btn" data-quick-days="0">今天</button>
+              <button type="button" class="mini-pill-btn" data-quick-days="1">昨天</button>
+              <button type="button" class="mini-pill-btn" data-quick-days="3">3天前</button>
+              <button type="button" class="mini-pill-btn" data-quick-days="7">7天前</button>
+            </div>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="fridge-fresh-days">几天后提醒优先消灭</label>
+            <input
+              id="fridge-fresh-days"
+              type="number"
+              min="1"
+              max="365"
+              placeholder="默认按区域与分类推算"
+            />
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="fridge-note">存放备注 / 部位说明</label>
+          <textarea
+            id="fridge-note"
+            rows="2"
+            maxlength="200"
+            placeholder="如：放在冷冻室第二层；已经焯过水…"
+          ></textarea>
+        </div>
+
+        <div class="editor-footer-actions" style="justify-content: space-between;">
+          <button
+            type="button"
+            id="delete-fridge-item-btn"
+            class="mini-link-btn danger hidden"
+          >
+            🗑️ 彻底删除误录（不计入统计）
+          </button>
+          <button type="submit" id="save-fridge-btn" class="btn btn-primary">
+            存入冰箱
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 冰箱食材部分吃掉 / 丢弃弹窗 -->
+  <div id="fridge-consume-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-sheet editor-sheet" style="max-width: 500px;">
+      <div class="modal-header-bar">
+        <h2 id="fridge-consume-title">✂️ 记录出库用量</h2>
+        <button type="button" class="modal-close-btn static-close" data-close-modal="fridge-consume-modal" aria-label="关闭">
+          ✕
+        </button>
+      </div>
+
+      <form id="fridge-consume-form" class="editor-form">
+        <div id="fridge-consume-item-summary" class="tips-callout" style="margin-top:0;"></div>
+
+        <div class="field-group">
+          <label class="field-label">本次怎么处理？</label>
+          <div class="segmented-choice-row" id="fridge-consume-action-picker">
+            <button type="button" class="tag-chip active" data-consume-action="eat">😋 吃掉啦（计入饮食统计）</button>
+            <button type="button" class="tag-chip" data-consume-action="discard">🗑️ 坏掉丢了</button>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="fridge-consume-weight">
+            本次消耗重量 <span id="fridge-consume-preview" class="muted-text"></span>
+          </label>
+          <div class="quick-channel-chips" id="fridge-consume-ratios"></div>
+          <input
+            id="fridge-consume-weight"
+            type="text"
+            maxlength="30"
+            placeholder="输入本次用了多少（如：250g、半斤），留空代表全部清出"
+          />
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="fridge-consume-recipe">做了什么菜？（选填）</label>
+          <input
+            id="fridge-consume-recipe"
+            type="text"
+            maxlength="60"
+            placeholder="如：凉拌牛腱子、蒜蓉菠菜"
+          />
+        </div>
+
+        <div class="editor-footer-actions">
+          <button type="submit" id="save-fridge-consume-btn" class="btn btn-primary">
+            确认出库记账
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 做完菜顺手扣减冰箱库存弹窗 -->
+  <div id="cook-deduct-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-sheet editor-sheet" style="max-width: 540px;">
+      <div class="modal-header-bar">
+        <h2 id="cook-deduct-title">🧊 顺便扣减冰箱里的库存吗？</h2>
+        <button type="button" class="modal-close-btn static-close" data-close-modal="cook-deduct-modal" aria-label="关闭">
+          ✕
+        </button>
+      </div>
+
+      <form id="cook-deduct-form" class="editor-form">
+        <p class="muted-text" style="font-size:13.5px;">
+          阿咩豹在冰箱里找到了这道菜可能用到的在库食材，勾选后会自动记入饮食统计并更新剩余库存：
+        </p>
+        <div id="cook-deduct-list" class="cook-deduct-list"></div>
+        <div class="editor-footer-actions">
+          <button type="button" id="cook-deduct-skip-btn" class="btn btn-ghost">
+            这次先不扣减
+          </button>
+          <button type="submit" id="cook-deduct-confirm-btn" class="btn btn-primary">
+            确认扣减并记入账本
           </button>
         </div>
       </form>

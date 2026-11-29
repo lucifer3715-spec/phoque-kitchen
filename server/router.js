@@ -12,6 +12,7 @@ import {
 } from "./auth.js";
 import { createGithubStore } from "./github-store.js";
 import {
+  createEmptyFridge,
   createEmptyWishlist,
   isValidEntityId,
   isValidImagePath
@@ -195,7 +196,8 @@ export async function handleApiRequest(context, injectedStore = null) {
           guestEnabled: configStatus.guestEnabled,
           index: data.index,
           wishlist: createEmptyWishlist(),
-          sourcing: data.sourcing
+          sourcing: data.sourcing,
+          fridge: createEmptyFridge()
         });
       }
       return jsonResponse({
@@ -428,6 +430,64 @@ export async function handleApiRequest(context, injectedStore = null) {
         const res = await store.deleteSourcingItem(id);
         return jsonResponse({ ok: true, ...res });
       }
+    }
+
+    if (method === "POST" && pathname === "/api/fridge/items") {
+      const body = await readJsonBody(request);
+      const res = await store.saveFridgeItem({ ...body, id: undefined });
+      return jsonResponse({ ok: true, ...res }, 201);
+    }
+
+    const fridgeItemMatch = pathname.match(/^\/api\/fridge\/items\/([^/]+)$/);
+    if (fridgeItemMatch) {
+      const id = decodeURIComponent(fridgeItemMatch[1]);
+      if (!isValidEntityId(id)) {
+        return jsonResponse({ ok: false, error: "无效的食材 ID" }, 400);
+      }
+      if (method === "PUT") {
+        const body = await readJsonBody(request);
+        const res = await store.saveFridgeItem({ ...body, id });
+        return jsonResponse({ ok: true, ...res });
+      }
+      if (method === "DELETE") {
+        const res = await store.deleteFridgeItem(id);
+        return jsonResponse({ ok: true, ...res });
+      }
+    }
+
+    if (method === "POST" && pathname === "/api/fridge/consume") {
+      const body = await readJsonBody(request);
+      const res = await store.consumeFridgeItem(body);
+      return jsonResponse({ ok: true, ...res });
+    }
+
+    if (method === "POST" && pathname === "/api/fridge/consume-batch") {
+      const body = await readJsonBody(request);
+      const res = await store.consumeFridgeBatch({
+        entries: body?.entries,
+        recipeTitle: body?.recipeTitle
+      });
+      return jsonResponse({ ok: true, ...res });
+    }
+
+    const fridgeLogUndoMatch = pathname.match(/^\/api\/fridge\/logs\/([^/]+)\/undo$/);
+    if (fridgeLogUndoMatch && method === "POST") {
+      const id = decodeURIComponent(fridgeLogUndoMatch[1]);
+      if (!isValidEntityId(id)) {
+        return jsonResponse({ ok: false, error: "无效的流水 ID" }, 400);
+      }
+      const res = await store.undoFridgeLog(id);
+      return jsonResponse({ ok: true, ...res });
+    }
+
+    const fridgeLogMatch = pathname.match(/^\/api\/fridge\/logs\/([^/]+)$/);
+    if (fridgeLogMatch && method === "DELETE") {
+      const id = decodeURIComponent(fridgeLogMatch[1]);
+      if (!isValidEntityId(id)) {
+        return jsonResponse({ ok: false, error: "无效的流水 ID" }, 400);
+      }
+      const res = await store.deleteFridgeLog(id);
+      return jsonResponse({ ok: true, ...res });
     }
 
     if (method === "GET" && pathname === "/api/export") {

@@ -1,4 +1,4 @@
-const SHELL_CACHE = "ameibao-shell-v2";
+const SHELL_CACHE = "ameibao-shell-v3";
 const IMAGE_CACHE = "ameibao-images-v2";
 
 const SHELL_ASSETS = [

@@ -261,12 +261,13 @@ export function createGithubStore(env) {
 
     async readBootstrapRaw() {
       const { branch } = parseRepo(env);
-      const [rawIndex, rawWishlist, rawSourcing] = await Promise.all([
+      const [rawIndex, rawWishlist, rawSourcing, rawFridge] = await Promise.all([
         readJsonByRef(env, "data/index.json", branch),
         readJsonByRef(env, "data/wishlist.json", branch),
-        readJsonByRef(env, "data/sourcing.json", branch)
+        readJsonByRef(env, "data/sourcing.json", branch),
+        readJsonByRef(env, "data/fridge.json", branch)
       ]);
-      return { rawIndex, rawWishlist, rawSourcing };
+      return { rawIndex, rawWishlist, rawSourcing, rawFridge };
     },
 
     async readRecipeRaw(id) {

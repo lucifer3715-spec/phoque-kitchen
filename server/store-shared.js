@@ -87,6 +87,279 @@ export function createEmptySourcing() {
   };
 }
 
+export const FOOD_GROUPS = {
+  red_meat: { label: "猪牛羊红肉", emoji: "🥩" },
+  poultry_egg: { label: "禽肉蛋类", emoji: "🍗" },
+  seafood: { label: "水产海鲜", emoji: "🐟" },
+  veg_fungi: { label: "蔬菜菌菇", emoji: "🥬" },
+  fruit: { label: "时令水果", emoji: "🍎" },
+  soy_dairy: { label: "豆奶制品", emoji: "🫘" },
+  staple: { label: "主食碳水", emoji: "🍚" },
+  cooked_dish: { label: "卤味熟食", emoji: "🍱" },
+  other: { label: "其他干货", emoji: "🧂" }
+};
+
+const CHINESE_NUM_MAP = {
+  半: 0.5,
+  一: 1,
+  二: 2,
+  两: 2,
+  三: 3,
+  四: 4,
+  五: 5,
+  六: 6,
+  七: 7,
+  八: 8,
+  九: 9,
+  十: 10
+};
+
+const WEIGHT_UNIT_FACTORS = {
+  g: 1,
+  克: 1,
+  kg: 1000,
+  千克: 1000,
+  公斤: 1000,
+  斤: 500,
+  两: 50,
+  mg: 0.001
+};
+
+function parseChineseOrArabicNumber(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return null;
+  if (/^\d+(?:\.\d+)?$/.test(s)) {
+    const val = Number(s);
+    return Number.isFinite(val) ? val : null;
+  }
+  if (s in CHINESE_NUM_MAP) return CHINESE_NUM_MAP[s];
+  if (s.startsWith("十") && s.length === 2 && s[1] in CHINESE_NUM_MAP) {
+    return 10 + CHINESE_NUM_MAP[s[1]];
+  }
+  if (s.length === 2 && s[1] === "十" && s[0] in CHINESE_NUM_MAP) {
+    return CHINESE_NUM_MAP[s[0]] * 10;
+  }
+  return null;
+}
+
+export function inferFoodGroup(name, prepType = "raw") {
+  const s = String(name || "").trim().toLowerCase();
+  if (!s) return prepType === "cooked" ? "cooked_dish" : "other";
+  if (/牛|猪|羊|排骨|五花|肥牛|里脊|肉末|肉糜|培根|火腿|香肠/.test(s)) {
+    return "red_meat";
+  }
+  if (/鸡|鸭|鹅|鸽|蛋|翅|腿/.test(s) && !s.includes("茄")) {
+    return "poultry_egg";
+  }
+  if (
+    /鱼|虾|蟹|蛤|蚝|鱿|参|海带|紫菜|三文鱼|鳕鱼|带鱼/.test(s) ||
+    (/贝/.test(s) && !/贝贝/.test(s))
+  ) {
+    return "seafood";
+  }
+  if (/奶|芝士|奶酪|黄油|豆腐|豆干|千张|腐竹|豆浆|纳豆/.test(s)) {
+    return "soy_dairy";
+  }
+  if (
+    /苹果|梨|桃|莓|柑|橘|橙|蕉|瓜|葡萄|柠檬|蓝莓|果/.test(s) &&
+    !/南瓜|冬瓜|黄瓜|苦瓜|丝瓜|西葫芦|果仁|坚果|腰果|开心果/.test(s)
+  ) {
+    return "fruit";
+  }
+  if (
+    /米|面|粉|饺|馒头|吐司|面包|年糕|汤圆|燕麦|玉米|红薯|紫薯/.test(s) ||
+    (/包/.test(s) && !/包菜/.test(s))
+  ) {
+    return "staple";
+  }
+  const vegCheck = s.replace(/凉菜|剩菜|预制菜|卤菜|下酒菜/g, "");
+  if (/菜|菇|笋|豆角|荷兰豆|豌豆|毛豆|番茄|西红柿|土豆|马铃薯|洋葱|胡萝卜|萝卜|茄子|椒|蒜|姜|葱|南瓜|冬瓜|黄瓜|丝瓜|苦瓜|西葫芦|芦笋|秋葵|莲藕|山药|芋头|木耳|银耳/.test(vegCheck)) {
+    return "veg_fungi";
+  }
+  return prepType === "cooked" ? "cooked_dish" : "other";
+}
+
+export function parseWeightToGrams(input) {
+  if (input === null || input === undefined) return null;
+  if (typeof input === "number") {
+    return Number.isFinite(input) && input > 0 ? Math.round(input * 10) / 10 : null;
+  }
+  const raw = String(input).trim().replace(/\s+/g, "");
+  if (!raw) return null;
+  if (raw === "半斤") return 250;
+
+  const halfJinMatch = raw.match(/^(\d+(?:\.\d+)?|[一二两三四五六七八九十]+)斤半$/);
+  if (halfJinMatch) {
+    const baseNum = parseChineseOrArabicNumber(halfJinMatch[1]);
+    if (baseNum !== null && baseNum >= 0) {
+      const val = Math.round((baseNum * 500 + 250) * 10) / 10;
+      return val > 0 ? val : null;
+    }
+  }
+
+  const m = raw.match(
+    /^(\d+(?:\.\d+)?|半|[一二两三四五六七八九十]+)\s*(g|克|kg|千克|公斤|斤|两|mg)?$/i
+  );
+  if (!m) return null;
+  const numStr = m[1];
+  const unit = m[2] ? m[2].toLowerCase() : "";
+  if (!unit && !/^\d+(?:\.\d+)?$/.test(numStr)) {
+    return null;
+  }
+  const numVal = parseChineseOrArabicNumber(numStr);
+  if (numVal === null || numVal <= 0) return null;
+  const factor = unit ? WEIGHT_UNIT_FACTORS[unit] : 1;
+  if (!factor) return null;
+  const grams = Math.round(numVal * factor * 10) / 10;
+  return grams > 0 ? grams : null;
+}
+
+export function getDefaultFreshDays(zone, foodGroup, prepType, name = "") {
+  const s = String(name || "").trim().toLowerCase();
+  if (zone === "freezer") {
+    if (prepType === "cooked") return 45;
+    if (foodGroup === "seafood") return 60;
+    if (foodGroup === "red_meat" || foodGroup === "poultry_egg") return 90;
+    if (foodGroup === "staple") return 45;
+    return 60;
+  }
+  if (zone === "pantry") {
+    if (foodGroup === "veg_fungi") return 21;
+    if (foodGroup === "fruit") return 7;
+    return 120;
+  }
+  if (prepType === "cooked") return 4;
+  if (foodGroup === "seafood") return 2;
+  if (foodGroup === "red_meat") return 3;
+  if (foodGroup === "poultry_egg") return /蛋/.test(s) ? 21 : 3;
+  if (foodGroup === "veg_fungi") {
+    return /萝卜|土豆|马铃薯|南瓜|洋葱|白菜|包菜|卷心菜|冬瓜|西葫芦|番茄|西红柿|椒|莲藕|山药/.test(s)
+      ? 7
+      : 5;
+  }
+  if (foodGroup === "soy_dairy") {
+    return /豆腐|豆干|千张|豆浆/.test(s) ? 4 : 7;
+  }
+  if (foodGroup === "fruit") return 6;
+  return 7;
+}
+
+export function createEmptyFridge() {
+  return {
+    version: 1,
+    updatedAt: new Date().toISOString(),
+    items: [],
+    logs: []
+  };
+}
+
+export function generateFridgeItemId() {
+  const ts = Date.now().toString(36);
+  const rand = Math.random().toString(36).slice(2, 6);
+  return `frg_${ts}_${rand}`;
+}
+
+export function generateFridgeLogId() {
+  const ts = Date.now().toString(36);
+  const rand = Math.random().toString(36).slice(2, 6);
+  return `flog_${ts}_${rand}`;
+}
+
+export function normalizeFridgeItem(raw, now = new Date().toISOString()) {
+  if (!raw || typeof raw !== "object") return null;
+  const name = String(raw.name || "").trim().slice(0, 50);
+  if (!name) return null;
+  const zone = ["freezer", "chiller", "pantry"].includes(raw.zone) ? raw.zone : "chiller";
+  const prepType = ["raw", "cooked", "ready"].includes(raw.prepType) ? raw.prepType : "raw";
+  const foodGroup = FOOD_GROUPS[raw.foodGroup]
+    ? raw.foodGroup
+    : inferFoodGroup(name, prepType);
+  const weightSource =
+    raw.grams !== undefined && raw.grams !== null && raw.grams !== ""
+      ? raw.grams
+      : raw.weightText;
+  const grams = parseWeightToGrams(weightSource);
+  const storedMs = Date.parse(raw.storedAt || "");
+  const storedAt = Number.isFinite(storedMs) ? new Date(storedMs).toISOString() : now;
+  const parsedFresh = Number(raw.freshDays);
+  const freshDays =
+    Number.isFinite(parsedFresh) && parsedFresh >= 1 && parsedFresh <= 365
+      ? Math.round(parsedFresh)
+      : getDefaultFreshDays(zone, foodGroup, prepType, name);
+
+  return {
+    id: isValidEntityId(raw.id) ? String(raw.id) : generateFridgeItemId(),
+    name,
+    zone,
+    prepType,
+    foodGroup,
+    grams,
+    quantityNote: String(raw.quantityNote || "").trim().slice(0, 30),
+    storedAt,
+    freshDays,
+    note: String(raw.note || "").trim().slice(0, 200),
+    createdAt: raw.createdAt || now,
+    updatedAt: raw.updatedAt || now
+  };
+}
+
+export function normalizeFridgeLog(raw, now = new Date().toISOString()) {
+  if (!raw || typeof raw !== "object") return null;
+  const name = String(raw.name || "").trim().slice(0, 50);
+  if (!name) return null;
+  const zone = ["freezer", "chiller", "pantry"].includes(raw.zone) ? raw.zone : "chiller";
+  const prepType = ["raw", "cooked", "ready"].includes(raw.prepType) ? raw.prepType : "raw";
+  const foodGroup = FOOD_GROUPS[raw.foodGroup]
+    ? raw.foodGroup
+    : inferFoodGroup(name, prepType);
+  const action = raw.action === "discard" ? "discard" : "eat";
+  const grams = parseWeightToGrams(raw.grams);
+  const storedMs = Date.parse(raw.storedAt || "");
+  const actedMs = Date.parse(raw.actedAt || "");
+  return {
+    id: isValidEntityId(raw.id) ? String(raw.id) : generateFridgeLogId(),
+    itemId: isValidEntityId(raw.itemId) ? String(raw.itemId) : "",
+    name,
+    foodGroup,
+    prepType,
+    zone,
+    action,
+    grams,
+    quantityNote: String(raw.quantityNote || "").trim().slice(0, 30),
+    storedAt: Number.isFinite(storedMs) ? new Date(storedMs).toISOString() : now,
+    actedAt: Number.isFinite(actedMs) ? new Date(actedMs).toISOString() : now,
+    recipeTitle: String(raw.recipeTitle || "").trim().slice(0, 60)
+  };
+}
+
+export function normalizeFridge(raw) {
+  const base = createEmptyFridge();
+  if (!raw || typeof raw !== "object") return base;
+  const items = [];
+  const itemSeen = new Set();
+  for (const rawItem of Array.isArray(raw.items) ? raw.items : []) {
+    const norm = normalizeFridgeItem(rawItem, base.updatedAt);
+    if (!norm || itemSeen.has(norm.id)) continue;
+    itemSeen.add(norm.id);
+    items.push(norm);
+  }
+  const logs = [];
+  const logSeen = new Set();
+  for (const rawLog of Array.isArray(raw.logs) ? raw.logs : []) {
+    const norm = normalizeFridgeLog(rawLog, base.updatedAt);
+    if (!norm || logSeen.has(norm.id)) continue;
+    logSeen.add(norm.id);
+    logs.push(norm);
+  }
+  logs.sort((a, b) => String(b.actedAt || "").localeCompare(String(a.actedAt || "")));
+  return {
+    version: 1,
+    updatedAt: raw.updatedAt || base.updatedAt,
+    items,
+    logs
+  };
+}
+
 export function normalizeIndex(raw) {
   const base = createEmptyIndex();
   if (!raw || typeof raw !== "object") return base;
@@ -402,16 +675,138 @@ export function getSeedSourcing() {
   ];
 }
 
+export function getSeedFridge(nowMs = Date.now()) {
+  const iso = (daysAgo) => new Date(nowMs - daysAgo * 86_400_000).toISOString();
+  const now = new Date(nowMs).toISOString();
+  return {
+    version: 1,
+    updatedAt: now,
+    items: [
+      {
+        id: "frg_seed_beef",
+        name: "卤牛腱子",
+        zone: "freezer",
+        prepType: "cooked",
+        foodGroup: "red_meat",
+        grams: 600,
+        quantityNote: "2块",
+        storedAt: iso(8),
+        freshDays: 45,
+        note: "分装冻在冷冻室上层，解冻切片直接吃或配面都很香",
+        createdAt: iso(8),
+        updatedAt: iso(8)
+      },
+      {
+        id: "frg_seed_spinach",
+        name: "菠菜",
+        zone: "chiller",
+        prepType: "raw",
+        foodGroup: "veg_fungi",
+        grams: 300,
+        quantityNote: "1大把",
+        storedAt: iso(6),
+        freshDays: 5,
+        note: "在冷藏室放了几天啦，记得优先蒜蓉清炒或做汤吃掉",
+        createdAt: iso(6),
+        updatedAt: iso(6)
+      },
+      {
+        id: "frg_seed_pumpkin",
+        name: "贝贝南瓜",
+        zone: "pantry",
+        prepType: "raw",
+        foodGroup: "veg_fungi",
+        grams: 800,
+        quantityNote: "2个",
+        storedAt: iso(4),
+        freshDays: 21,
+        note: "放在常温阴凉通风篮里，适合蒸着吃或打南瓜浓汤",
+        createdAt: iso(4),
+        updatedAt: iso(4)
+      }
+    ],
+    logs: [
+      {
+        id: "flog_seed_tomato",
+        itemId: "frg_seed_old_tomato",
+        name: "番茄",
+        foodGroup: "veg_fungi",
+        prepType: "raw",
+        zone: "chiller",
+        action: "eat",
+        grams: 400,
+        quantityNote: "3个",
+        storedAt: iso(5),
+        actedAt: iso(2),
+        recipeTitle: "番茄滑蛋肥牛"
+      },
+      {
+        id: "flog_seed_fatbeef",
+        itemId: "frg_seed_old_beef",
+        name: "肥牛卷",
+        foodGroup: "red_meat",
+        prepType: "raw",
+        zone: "freezer",
+        action: "eat",
+        grams: 250,
+        quantityNote: "1盒",
+        storedAt: iso(12),
+        actedAt: iso(4),
+        recipeTitle: "番茄滑蛋肥牛"
+      }
+    ]
+  };
+}
+
+function applyFridgeConsumption(fridge, payload, now) {
+  const idx = fridge.items.findIndex((x) => x.id === payload?.id);
+  if (idx < 0) return null;
+  const item = fridge.items[idx];
+  const action = payload?.action === "discard" ? "discard" : "eat";
+  const clearAll = Boolean(payload?.clearAll);
+  const reqGrams = parseWeightToGrams(payload?.grams);
+
+  let consumedGrams;
+  if (!clearAll && reqGrams !== null && item.grams !== null && reqGrams < item.grams) {
+    item.grams = Math.round((item.grams - reqGrams) * 10) / 10;
+    item.updatedAt = now;
+    consumedGrams = reqGrams;
+  } else {
+    fridge.items.splice(idx, 1);
+    consumedGrams = reqGrams !== null ? reqGrams : item.grams;
+  }
+
+  const log = {
+    id: generateFridgeLogId(),
+    itemId: item.id,
+    name: item.name,
+    foodGroup: item.foodGroup,
+    prepType: item.prepType,
+    zone: item.zone,
+    action,
+    grams: consumedGrams,
+    quantityNote:
+      String(payload?.quantityNote || "").trim().slice(0, 30) || item.quantityNote,
+    storedAt: item.storedAt,
+    actedAt: now,
+    recipeTitle: String(payload?.recipeTitle || "").trim().slice(0, 60)
+  };
+  fridge.logs.unshift(log);
+  return { item, log };
+}
+
 export function createKitchenStore(driver) {
   return {
     mode: driver.mode,
 
     async getBootstrap() {
-      const { rawIndex, rawWishlist, rawSourcing } = await driver.readBootstrapRaw();
+      const { rawIndex, rawWishlist, rawSourcing, rawFridge } =
+        await driver.readBootstrapRaw();
       return {
         index: normalizeIndex(rawIndex),
         wishlist: normalizeWishlist(rawWishlist),
-        sourcing: normalizeSourcing(rawSourcing)
+        sourcing: normalizeSourcing(rawSourcing),
+        fridge: normalizeFridge(rawFridge)
       };
     },
 
@@ -788,14 +1183,234 @@ export function createKitchenStore(driver) {
       });
     },
 
+    async saveFridgeItem(input) {
+      const isUpdate = Boolean(input?.id);
+      const name = String(input?.name || "").trim().slice(0, 50);
+      if (!name) {
+        throw createHttpError("食材名称不能为空哦", 400);
+      }
+
+      return driver.transact(
+        `${isUpdate ? "✏️ 更新冰箱库存" : "🧊 放入冰箱食材"}：${name}`,
+        async (tx) => {
+          const rawFridge = await tx.readJson("data/fridge.json");
+          const fridge = normalizeFridge(rawFridge);
+          const now = new Date().toISOString();
+
+          const existing = isUpdate
+            ? fridge.items.find((x) => x.id === input.id)
+            : null;
+          if (isUpdate && !existing) {
+            throw createHttpError("找不到这条在库食材，可能已被清出了", 404);
+          }
+
+          const item = normalizeFridgeItem(
+            {
+              ...input,
+              id: existing ? existing.id : generateFridgeItemId(),
+              createdAt: existing ? existing.createdAt : now,
+              updatedAt: now
+            },
+            now
+          );
+
+          if (existing) {
+            const idx = fridge.items.findIndex((x) => x.id === existing.id);
+            fridge.items[idx] = item;
+          } else {
+            fridge.items.unshift(item);
+          }
+          fridge.updatedAt = now;
+
+          return {
+            changes: [
+              {
+                path: "data/fridge.json",
+                contentUtf8: JSON.stringify(fridge, null, 2)
+              }
+            ],
+            responseData: { item, fridge }
+          };
+        }
+      );
+    },
+
+    async deleteFridgeItem(itemId) {
+      return driver.transact(`🗑️ 移除误录食材：${itemId}`, async (tx) => {
+        const rawFridge = await tx.readJson("data/fridge.json");
+        const fridge = normalizeFridge(rawFridge);
+        const prevLen = fridge.items.length;
+        fridge.items = fridge.items.filter((x) => x.id !== itemId);
+        if (fridge.items.length === prevLen) {
+          throw createHttpError("找不到这条在库食材", 404);
+        }
+        fridge.updatedAt = new Date().toISOString();
+
+        return {
+          changes: [
+            {
+              path: "data/fridge.json",
+              contentUtf8: JSON.stringify(fridge, null, 2)
+            }
+          ],
+          responseData: { fridge }
+        };
+      });
+    },
+
+    async consumeFridgeItem(payload) {
+      const itemId = String(payload?.id || "");
+      if (!isValidEntityId(itemId)) {
+        throw createHttpError("无效的食材 ID", 400);
+      }
+      return driver.transact(
+        payload?.action === "discard" ? "🗑️ 清理过期食材" : "😋 记录吃掉冰箱食材",
+        async (tx) => {
+          const rawFridge = await tx.readJson("data/fridge.json");
+          const fridge = normalizeFridge(rawFridge);
+          const now = new Date().toISOString();
+          const result = applyFridgeConsumption(fridge, payload, now);
+          if (!result) {
+            throw createHttpError("找不到这条在库食材", 404);
+          }
+          fridge.updatedAt = now;
+          return {
+            changes: [
+              {
+                path: "data/fridge.json",
+                contentUtf8: JSON.stringify(fridge, null, 2)
+              }
+            ],
+            responseData: { fridge, log: result.log }
+          };
+        }
+      );
+    },
+
+    async consumeFridgeBatch({ entries = [], recipeTitle = "" } = {}) {
+      if (!Array.isArray(entries)) {
+        throw createHttpError("批量扣减格式无效", 400);
+      }
+      return driver.transact(
+        `🍳 做菜消耗食材${recipeTitle ? `：${recipeTitle}` : ""}`,
+        async (tx) => {
+          const rawFridge = await tx.readJson("data/fridge.json");
+          const fridge = normalizeFridge(rawFridge);
+          const now = new Date().toISOString();
+          const logs = [];
+          for (const entry of entries) {
+            const res = applyFridgeConsumption(
+              fridge,
+              {
+                ...entry,
+                recipeTitle: entry?.recipeTitle || recipeTitle
+              },
+              now
+            );
+            if (res?.log) logs.push(res.log);
+          }
+          if (logs.length === 0) {
+            return { changes: [], responseData: { fridge, logs: [] } };
+          }
+          fridge.updatedAt = now;
+          return {
+            changes: [
+              {
+                path: "data/fridge.json",
+                contentUtf8: JSON.stringify(fridge, null, 2)
+              }
+            ],
+            responseData: { fridge, logs }
+          };
+        }
+      );
+    },
+
+    async undoFridgeLog(logId) {
+      return driver.transact(`↩️ 撤销食材消耗记录：${logId}`, async (tx) => {
+        const rawFridge = await tx.readJson("data/fridge.json");
+        const fridge = normalizeFridge(rawFridge);
+        const logIdx = fridge.logs.findIndex((l) => l.id === logId);
+        if (logIdx < 0) {
+          throw createHttpError("找不到这条历史消耗记录", 404);
+        }
+        const [log] = fridge.logs.splice(logIdx, 1);
+        const now = new Date().toISOString();
+
+        const existingItem = log.itemId
+          ? fridge.items.find((i) => i.id === log.itemId)
+          : null;
+        if (existingItem) {
+          if (Number.isFinite(log.grams) && log.grams > 0) {
+            existingItem.grams = Math.round(((existingItem.grams || 0) + log.grams) * 10) / 10;
+          }
+          existingItem.updatedAt = now;
+        } else {
+          const restored = normalizeFridgeItem(
+            {
+              id: isValidEntityId(log.itemId) ? log.itemId : generateFridgeItemId(),
+              name: log.name,
+              zone: log.zone,
+              prepType: log.prepType,
+              foodGroup: log.foodGroup,
+              grams: log.grams,
+              quantityNote: log.quantityNote,
+              storedAt: log.storedAt,
+              createdAt: now,
+              updatedAt: now
+            },
+            now
+          );
+          if (restored) {
+            fridge.items.unshift(restored);
+          }
+        }
+        fridge.updatedAt = now;
+
+        return {
+          changes: [
+            {
+              path: "data/fridge.json",
+              contentUtf8: JSON.stringify(fridge, null, 2)
+            }
+          ],
+          responseData: { fridge }
+        };
+      });
+    },
+
+    async deleteFridgeLog(logId) {
+      return driver.transact(`🗑️ 删除历史消耗流水：${logId}`, async (tx) => {
+        const rawFridge = await tx.readJson("data/fridge.json");
+        const fridge = normalizeFridge(rawFridge);
+        const prevLen = fridge.logs.length;
+        fridge.logs = fridge.logs.filter((l) => l.id !== logId);
+        if (fridge.logs.length === prevLen) {
+          throw createHttpError("找不到这条历史消耗记录", 404);
+        }
+        fridge.updatedAt = new Date().toISOString();
+        return {
+          changes: [
+            {
+              path: "data/fridge.json",
+              contentUtf8: JSON.stringify(fridge, null, 2)
+            }
+          ],
+          responseData: { fridge }
+        };
+      });
+    },
+
     async seedStarterRecipes() {
-      return driver.transact("🦭 阿咩豹摆上 3 道示例菜与好物渠道", async (tx) => {
-        const [rawIndex, rawSourcing] = await Promise.all([
+      return driver.transact("🦭 阿咩豹摆上 3 道示例菜、好物与冰箱食材", async (tx) => {
+        const [rawIndex, rawSourcing, rawFridge] = await Promise.all([
           tx.readJson("data/index.json"),
-          tx.readJson("data/sourcing.json")
+          tx.readJson("data/sourcing.json"),
+          tx.readJson("data/fridge.json")
         ]);
         const index = normalizeIndex(rawIndex);
         const sourcing = normalizeSourcing(rawSourcing);
+        const fridge = normalizeFridge(rawFridge);
         const existingIds = new Set(index.recipes.map((r) => r.id));
         const seeds = getSeedRecipes();
         const changes = [];
@@ -831,11 +1446,25 @@ export function createKitchenStore(driver) {
           sourcingAdded = true;
         }
 
+        let fridgeAdded = false;
+        if (fridge.items.length === 0 && fridge.logs.length === 0) {
+          const seedFridge = getSeedFridge();
+          fridge.items = seedFridge.items;
+          fridge.logs = seedFridge.logs;
+          fridge.updatedAt = seedFridge.updatedAt;
+          changes.push({
+            path: "data/fridge.json",
+            contentUtf8: JSON.stringify(fridge, null, 2)
+          });
+          fridgeAdded = true;
+        }
+
         return {
           changes,
           responseData: {
             index,
             sourcing: sourcingAdded ? sourcing : null,
+            fridge: fridgeAdded ? fridge : null,
             addedCount
           }
         };
@@ -883,6 +1512,7 @@ export function createKitchenStore(driver) {
         recipes,
         wishlist: bootstrap.wishlist,
         sourcing: bootstrap.sourcing,
+        fridge: bootstrap.fridge,
         images
       };
     },
@@ -896,15 +1526,17 @@ export function createKitchenStore(driver) {
       return driver.transact(
         mode === "replace" ? "📥 全量恢复菜谱备份" : "📥 合并导入菜谱备份",
         async (tx) => {
-          const [rawIndex, rawWishlist, rawSourcing] = await Promise.all([
+          const [rawIndex, rawWishlist, rawSourcing, rawFridge] = await Promise.all([
             tx.readJson("data/index.json"),
             tx.readJson("data/wishlist.json"),
-            tx.readJson("data/sourcing.json")
+            tx.readJson("data/sourcing.json"),
+            tx.readJson("data/fridge.json")
           ]);
           const now = new Date().toISOString();
           const currentIndex = normalizeIndex(rawIndex);
           const currentWishlist = normalizeWishlist(rawWishlist);
           const currentSourcing = normalizeSourcing(rawSourcing);
+          const currentFridge = normalizeFridge(rawFridge);
 
           const baseIndex =
             mode === "replace"
@@ -1120,14 +1752,48 @@ export function createKitchenStore(driver) {
             contentUtf8: JSON.stringify(nextSourcing, null, 2)
           });
 
+          // Merge / replace fridge
+          const incomingFridge = normalizeFridge(payload.fridge);
+          let nextFridge;
+          if (mode === "replace") {
+            nextFridge = incomingFridge;
+          } else {
+            nextFridge = normalizeFridge(currentFridge);
+            for (const fItem of incomingFridge.items) {
+              const idx = nextFridge.items.findIndex((x) => x.id === fItem.id);
+              if (idx >= 0) {
+                nextFridge.items[idx] = fItem;
+              } else {
+                nextFridge.items.push(fItem);
+              }
+            }
+            const logSeen = new Set(nextFridge.logs.map((l) => l.id));
+            for (const fLog of incomingFridge.logs) {
+              if (!logSeen.has(fLog.id)) {
+                logSeen.add(fLog.id);
+                nextFridge.logs.push(fLog);
+              }
+            }
+            nextFridge.logs.sort((a, b) =>
+              String(b.actedAt || "").localeCompare(String(a.actedAt || ""))
+            );
+          }
+          nextFridge.updatedAt = now;
+          changes.push({
+            path: "data/fridge.json",
+            contentUtf8: JSON.stringify(nextFridge, null, 2)
+          });
+
           return {
             changes,
             responseData: {
               index: baseIndex,
               wishlist: nextWishlist,
               sourcing: nextSourcing,
+              fridge: nextFridge,
               importedRecipes,
               importedSourcing: incomingSourcing.items.length,
+              importedFridgeItems: incomingFridge.items.length,
               importedImages: writtenImages.size
             }
           };

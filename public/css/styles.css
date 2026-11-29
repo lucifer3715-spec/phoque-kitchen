@@ -943,14 +943,16 @@ textarea {
   margin-top: 6px;
 }
 
-/* 右栏：想吃清单 & 备料本 + 买菜好物页 */
+/* 右栏：想吃清单 & 备料本 + 买菜好物页 + 冰箱管理页 */
 .wishlist-pane,
-.sourcing-pane {
+.sourcing-pane,
+.fridge-pane {
   display: none;
 }
 
 .wishlist-pane.active-mobile-pane,
-.sourcing-pane.active-mobile-pane {
+.sourcing-pane.active-mobile-pane,
+.fridge-pane.active-mobile-pane {
   display: block;
 }
 
@@ -1161,6 +1163,32 @@ textarea {
   margin-top: 3px;
 }
 
+.pantry-item-fridge-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 3px;
+}
+
+.pantry-item-fridge {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #467b54;
+}
+
+.pantry-to-fridge-btn {
+  border: 1px solid rgba(92, 152, 108, 0.35);
+  background: var(--herb-sage-soft);
+  color: #3c6d49;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
 .custom-item-form {
   display: flex;
   gap: 8px;
@@ -1206,14 +1234,16 @@ textarea {
   background: rgba(255, 252, 246, 0.94);
   backdrop-filter: blur(14px);
   border-top: 1px solid var(--border-warm);
-  padding: 6px 10px calc(8px + env(safe-area-inset-bottom));
+  padding: 6px 6px calc(8px + env(safe-area-inset-bottom));
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 4px;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 2px;
 }
 
 .mobile-bottom-nav.guest-nav {
   grid-template-columns: repeat(3, 1fr);
+  padding: 6px 12px calc(8px + env(safe-area-inset-bottom));
+  gap: 6px;
 }
 
 .bottom-nav-item {
@@ -1844,6 +1874,369 @@ textarea {
   gap: 12px;
 }
 
+.field-group input[type="date"],
+.field-group input[type="number"] {
+  width: 100%;
+  padding: 10px 13px;
+  border-radius: 13px;
+  border: 1.5px solid var(--border-warm);
+  background: #fffaf0;
+  outline: none;
+  font-size: 15px;
+}
+
+.field-group input[type="date"]:focus,
+.field-group input[type="number"]:focus {
+  border-color: var(--apron-blue);
+}
+
+/* 冰箱屯粮管理 & 饮食统计 */
+.fridge-header-banner {
+  flex-wrap: wrap;
+}
+
+.fridge-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fridge-subtabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--card-soft);
+  border: 1px solid var(--border-warm);
+  border-radius: 999px;
+  padding: 3px;
+}
+
+.fridge-zone-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.zone-summary-card {
+  background: var(--card-surface);
+  border: 1.5px solid var(--border-warm);
+  border-radius: 16px;
+  padding: 10px 12px;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(114, 78, 44, 0.05);
+  transition: transform 0.14s ease, border-color 0.16s ease;
+}
+
+.zone-summary-card:hover {
+  transform: translateY(-1px);
+}
+
+.zone-summary-card.active {
+  border-color: var(--apron-blue);
+  background: var(--sky-soft);
+}
+
+.zone-summary-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text-main);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.zone-summary-meta {
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.zone-urgent-pill {
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--heart-coral-soft);
+  color: #c14d49;
+}
+
+.fridge-grid {
+  margin-top: 14px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.fridge-card {
+  background: var(--card-surface);
+  border: 1.5px solid var(--border-warm);
+  border-radius: 20px;
+  padding: 14px 16px;
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.fridge-card.freshness-urgent {
+  border-color: rgba(229, 115, 112, 0.55);
+  background: linear-gradient(180deg, #fff8f7 0%, var(--card-surface) 38%);
+}
+
+.fridge-card.freshness-warn {
+  border-color: rgba(230, 155, 74, 0.55);
+}
+
+.freshness-pill {
+  font-size: 11px;
+  font-weight: 800;
+  padding: 3px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.freshness-pill.fresh {
+  background: var(--herb-sage-soft);
+  color: #467b54;
+}
+
+.freshness-pill.warn {
+  background: var(--warm-apricot-soft);
+  color: #9e6317;
+}
+
+.freshness-pill.urgent {
+  background: var(--heart-coral-soft);
+  color: #c14d49;
+}
+
+.fridge-tags-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.fridge-weight-pill {
+  font-size: 12px;
+  font-weight: 800;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #f5ecdc;
+  color: #7d5f3b;
+}
+
+.match-hint-pill.fridge-urgent {
+  background: var(--heart-coral-soft);
+  color: #c14d49;
+}
+
+.match-hint-pill.fridge-ok {
+  background: var(--herb-sage-soft);
+  color: #3c6d49;
+}
+
+/* 统计看板 */
+.stats-toolbar {
+  margin-bottom: 12px;
+}
+
+.stats-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.stats-kpi-card {
+  background: var(--card-surface);
+  border: 1.5px solid var(--border-warm);
+  border-radius: 18px;
+  padding: 13px 14px;
+  box-shadow: var(--shadow-card);
+}
+
+.stats-kpi-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.stats-kpi-value {
+  margin-top: 4px;
+  font-size: 21px;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.stats-kpi-sub {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--text-sub);
+}
+
+.stats-advice-banner {
+  background: var(--sky-soft);
+  border: 1px solid rgba(90, 148, 196, 0.28);
+  border-radius: 16px;
+  padding: 11px 14px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #356c99;
+  margin-bottom: 14px;
+}
+
+.stats-panels-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+
+.stats-groups-list,
+.stats-top-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.stats-bar-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.stats-bar-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.stats-bar-track {
+  width: 100%;
+  height: 9px;
+  border-radius: 999px;
+  background: #f0e6d5;
+  overflow: hidden;
+}
+
+.stats-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #6ba5d4, #e69b4a);
+}
+
+.stats-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 7px;
+  border-bottom: 1px dashed rgba(143, 108, 74, 0.14);
+  font-size: 13.5px;
+}
+
+.stats-top-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.stats-rank-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--warm-apricot-soft);
+  color: #9e6317;
+  font-size: 11.5px;
+  font-weight: 800;
+  margin-right: 6px;
+}
+
+.fridge-logs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.fridge-log-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  background: var(--card-surface);
+  border: 1px solid var(--border-warm);
+  border-radius: 14px;
+  padding: 9px 12px;
+}
+
+.fridge-log-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.fridge-log-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.fridge-log-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.cook-deduct-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cook-deduct-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  background: #fff9ee;
+  border: 1px solid var(--border-warm);
+  border-radius: 14px;
+  padding: 10px 12px;
+}
+
+.cook-deduct-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.cook-deduct-mode {
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-warm);
+  background: var(--card-surface);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
 .editor-footer-actions {
   display: flex;
   gap: 10px;
@@ -2095,12 +2488,17 @@ textarea {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 16px;
   }
-  .sourcing-grid {
+  .sourcing-grid,
+  .fridge-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 14px;
   }
+  .stats-kpi-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
   .detail-ingredients-grid,
-  .two-col-fields {
+  .two-col-fields,
+  .stats-panels-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
@@ -2116,13 +2514,15 @@ textarea {
     padding-bottom: 36px;
   }
   .workspace-grid.guest-layout,
-  .workspace-grid.sourcing-layout {
+  .workspace-grid.sourcing-layout,
+  .workspace-grid.fridge-layout {
     grid-template-columns: minmax(0, 1fr);
   }
   .workspace-grid.guest-layout .recipe-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
-  .workspace-grid.sourcing-layout .sourcing-grid {
+  .workspace-grid.sourcing-layout .sourcing-grid,
+  .workspace-grid.fridge-layout .fridge-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .catalog-pane:not(.active-mobile-pane),
@@ -2133,10 +2533,19 @@ textarea {
     display: none !important;
   }
   .workspace-grid.sourcing-layout .catalog-pane,
-  .workspace-grid.sourcing-layout .wishlist-pane {
+  .workspace-grid.sourcing-layout .wishlist-pane,
+  .workspace-grid.sourcing-layout .fridge-pane {
     display: none !important;
   }
   .workspace-grid.sourcing-layout .sourcing-pane {
+    display: block !important;
+  }
+  .workspace-grid.fridge-layout .catalog-pane,
+  .workspace-grid.fridge-layout .wishlist-pane,
+  .workspace-grid.fridge-layout .sourcing-pane {
+    display: none !important;
+  }
+  .workspace-grid.fridge-layout .fridge-pane {
     display: block !important;
   }
   .wishlist-pane {

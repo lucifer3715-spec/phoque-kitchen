@@ -8,10 +8,19 @@ import {
 } from "./api.js";
 import { getAmeibaoSvg, nextAmeibaoQuote, renderAmeibao } from "./ameibao.js";
 import {
+  FOOD_GROUPS,
+  computeFreshnessStatus,
+  computeFridgeStats,
+  findFridgeMatchesForIngredient,
+  findFridgeMatchesForRecipe,
   findSourcingForIngredient,
+  formatWeightGrams,
+  getDefaultFreshDays,
+  inferFoodGroup,
   mergePantryIngredients,
   parseBatchIngredients,
-  parseBatchSteps
+  parseBatchSteps,
+  parseWeightToGrams
 } from "./parser.js";
 
 const CHEF_PREF_STORAGE = "ameibao_chef_pref_v1";
@@ -37,6 +46,7 @@ const state = {
     history: []
   },
   sourcing: { items: [] },
+  fridge: { items: [], logs: [] },
   recipeCache: new Map(),
   search: "",
   selectedTags: new Set(),
@@ -44,6 +54,10 @@ const state = {
   specialFilter: "all",
   sourcingSearch: "",
   sourcingFilter: "all",
+  fridgeSubtab: "stock",
+  fridgeSearch: "",
+  fridgeFilter: "all",
+  fridgeStatsDays: 30,
   editingNoteRecipeId: null,
   detailStepDone: new Set(),
   currentDetailId: null,
@@ -71,12 +85,39 @@ const state = {
     category: "main",
     rating: "must"
   },
+  fridgeEditor: {
+    id: null,
+    dirty: false,
+    zone: "chiller",
+    prepType: "raw",
+    foodGroup: "other",
+    groupManual: false,
+    freshManual: false
+  },
+  fridgeConsume: {
+    itemId: null,
+    action: "eat"
+  },
+  cookDeduct: {
+    recipeTitle: "",
+    matches: []
+  },
   tagManagerDraft: []
 };
 
 let celebrationTimer = null;
 let searchDebounceTimer = null;
 let sourcingSearchDebounceTimer = null;
+let fridgeSearchDebounceTimer = null;
+
+function toLocalDateStr(dateInput = new Date()) {
+  const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
+  if (Number.isNaN(d.getTime())) return "";
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
 
 function loadChefMode() {
   try {
@@ -151,8 +192,13 @@ function updateDefaultSpeech() {
   }
   const drafts = state.index.recipes.filter((r) => r.status === "draft").length;
   const wishCount = state.wishlist.items.length;
+  const urgentCount = (state.fridge?.items || []).filter(
+    (item) => computeFreshnessStatus(item).level === "urgent"
+  ).length;
   if (wishCount > 0) {
     setSpeechBubble(`想吃清单里有 ${wishCount} 道菜等着主厨备料呢～`);
+  } else if (urgentCount > 0) {
+    setSpeechBubble(`冰箱里有 ${urgentCount} 样食材放得有点久啦，快去翻牌消灭它们吧～🧊`);
   } else if (total === 0) {
     setSpeechBubble("小厨房刚刚开张，快来记下第一道拿手菜吧！");
   } else if (drafts > 0 && state.chefMode) {
@@ -199,6 +245,12 @@ function attemptCloseModal(id) {
       return false;
     }
     state.sourcingEditor.dirty = false;
+  }
+  if (id === "fridge-editor-modal" && state.fridgeEditor.dirty) {
+    if (!window.confirm("冰箱食材还有未保存的改动，确定要放弃修改吗？")) {
+      return false;
+    }
+    state.fridgeEditor.dirty = false;
   }
   closeModal(id);
   return true;
@@ -293,8 +345,11 @@ function applyRoleUi() {
   const isGuest = state.role === "guest";
   if (isGuest) {
     state.chefMode = false;
-    if (state.mobileTab === "wishlist") {
+    if (state.mobileTab === "wishlist" || state.mobileTab === "fridge") {
       state.mobileTab = "catalog";
+    }
+    if (state.desktopTab === "fridge") {
+      state.desktopTab = "recipes";
     }
   }
 
@@ -315,6 +370,7 @@ function applyRoleUi() {
   if (grid) {
     grid.classList.toggle("guest-layout", isGuest);
     grid.classList.toggle("sourcing-layout", state.desktopTab === "sourcing");
+    grid.classList.toggle("fridge-layout", state.desktopTab === "fridge" && !isGuest);
   }
 
   document.querySelectorAll(".section-tab-btn").forEach((btn) => {
@@ -336,6 +392,9 @@ function syncMobilePanes() {
   document
     .getElementById("sourcing-pane")
     .classList.toggle("active-mobile-pane", state.mobileTab === "sourcing");
+  document
+    .getElementById("fridge-pane")
+    ?.classList.toggle("active-mobile-pane", state.mobileTab === "fridge" && state.role !== "guest");
 
   document.querySelectorAll(".bottom-nav-item").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.tab === state.mobileTab);
@@ -378,6 +437,12 @@ function getFilteredRecipes() {
   let list = state.index.recipes.filter((rec) => {
     if (state.specialFilter === "draft" && rec.status !== "draft") {
       return false;
+    }
+    if (state.specialFilter === "fridge") {
+      if (state.role !== "family") return false;
+      if (findFridgeMatchesForRecipe(rec, state.fridge?.items || []).length === 0) {
+        return false;
+      }
     }
     if (selected.length > 0) {
       const recTags = new Set(rec.tags || []);
@@ -446,6 +511,17 @@ function renderFilterChips() {
       `<button type="button" class="tag-chip draft-chip ${
         state.specialFilter === "draft" ? "active" : ""
       }" data-special-filter="draft">📝 待补全 <span class="tag-chip-count">${draftCount}</span></button>`
+    );
+  }
+
+  if (state.role === "family" && (state.fridge?.items || []).length > 0) {
+    const fridgeRecipeCount = recipes.filter(
+      (r) => findFridgeMatchesForRecipe(r, state.fridge.items).length > 0
+    ).length;
+    chips.push(
+      `<button type="button" class="tag-chip ${
+        state.specialFilter === "fridge" ? "active" : ""
+      }" data-special-filter="fridge">🧊 冰箱有主料 <span class="tag-chip-count">${fridgeRecipeCount}</span></button>`
     );
   }
 
@@ -565,6 +641,22 @@ function renderRecipeGrid() {
 
       const ingPreview = (rec.mainIngredients || []).slice(0, 4).join(" · ");
       const matchHint = findQueryIngredientMatch(rec, state.search);
+      const fridgeMatches = isFamily
+        ? findFridgeMatchesForRecipe(rec, state.fridge?.items || [])
+        : [];
+      let fridgeHintHtml = "";
+      if (fridgeMatches.length > 0) {
+        const topFridge = fridgeMatches[0];
+        const st = computeFreshnessStatus(topFridge);
+        fridgeHintHtml =
+          st.level === "urgent"
+            ? `<span class="match-hint-pill fridge-urgent">🚨 可救冰箱：${escapeHtml(
+                topFridge.name
+              )}</span>`
+            : `<span class="match-hint-pill fridge-ok">🧊 冰箱有：${escapeHtml(
+                topFridge.name
+              )}</span>`;
+      }
 
       return `
         <article class="recipe-card" data-open-recipe="${escapeHtml(rec.id)}">
@@ -595,6 +687,7 @@ function renderRecipeGrid() {
             <h3 class="recipe-card-title">${escapeHtml(rec.title)}</h3>
             <div class="recipe-card-tags">${tagHtml}${extraTags}</div>
             ${matchHint ? `<span class="match-hint-pill">${escapeHtml(matchHint)}</span>` : ""}
+            ${fridgeHintHtml}
             <p class="recipe-card-ings">${
               ingPreview
                 ? escapeHtml(ingPreview)
@@ -730,8 +823,10 @@ function renderWishlistPane() {
   }
 
   const sourcingItems = state.sourcing?.items || [];
+  const fridgeItems = state.fridge?.items || [];
+  const zoneLabelMap = { freezer: "❄️ 冷冻", chiller: "🧊 冷藏", pantry: "🧺 常温" };
 
-  const renderGroup = (title, groups) => {
+  const renderGroup = (title, groups, isMainGroup = false) => {
     if (groups.length === 0) return "";
     return `
       <div class="pantry-group-title">${title}</div>
@@ -743,6 +838,13 @@ function renderWishlistPane() {
             srcMatch && (srcMatch.channel || srcMatch.shopOrBrand)
               ? [srcMatch.channel, srcMatch.shopOrBrand].filter(Boolean).join(" · ")
               : "";
+          const fridgeMatches = findFridgeMatchesForIngredient(g.name, fridgeItems);
+          const topFridge = fridgeMatches[0] || null;
+          const fridgeText = topFridge
+            ? `🧊 冰箱现有：${zoneLabelMap[topFridge.zone] || ""} ${topFridge.name}${
+                topFridge.grams ? ` ${formatWeightGrams(topFridge.grams)}` : ""
+              }`
+            : "";
           return `
             <div class="pantry-item-row ${checked ? "checked" : ""}" data-toggle-pantry="${escapeHtml(
               g.key
@@ -757,6 +859,16 @@ function renderWishlistPane() {
                 ${
                   srcText
                     ? `<div class="pantry-item-sourcing">📍 常买渠道：${escapeHtml(srcText)}</div>`
+                    : ""
+                }
+                ${
+                  fridgeText || isMainGroup
+                    ? `<div class="pantry-item-fridge-row">
+                        <span class="pantry-item-fridge">${escapeHtml(fridgeText)}</span>
+                        <button type="button" class="pantry-to-fridge-btn" data-pantry-to-fridge="${escapeHtml(
+                          g.name
+                        )}" data-pantry-amount="${escapeHtml(g.totalText)}">📥 入冰箱</button>
+                      </div>`
                     : ""
                 }
               </div>
@@ -794,8 +906,8 @@ function renderWishlistPane() {
       : "";
 
   pantryEl.innerHTML =
-    renderGroup("🥩 主料采买", merged.mainGroups) +
-    renderGroup("🧂 调料核对", merged.seasoningGroups) +
+    renderGroup("🥩 主料采买", merged.mainGroups, true) +
+    renderGroup("🧂 调料核对", merged.seasoningGroups, false) +
     customHtml;
 }
 
@@ -999,11 +1111,383 @@ function renderSourcingView() {
     .join("");
 }
 
+function getFilteredFridgeItems() {
+  const items = state.fridge?.items || [];
+  const q = state.fridgeSearch.trim().toLowerCase();
+  const f = state.fridgeFilter;
+  const nowMs = Date.now();
+
+  const filtered = items.filter((item) => {
+    const st = computeFreshnessStatus(item, nowMs);
+    if (f === "urgent" && st.level !== "urgent") return false;
+    if (f === "cooked" && item.prepType !== "cooked") return false;
+    if (f.startsWith("zone:") && item.zone !== f.slice(5)) return false;
+    if (q) {
+      const groupLabel = FOOD_GROUPS[item.foodGroup]?.label || "";
+      const hay = [item.name, item.note, item.quantityNote, groupLabel]
+        .join(" ")
+        .toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const levelWeight = { urgent: 3, warn: 2, fresh: 1 };
+  return filtered.sort((a, b) => {
+    const sa = computeFreshnessStatus(a, nowMs);
+    const sb = computeFreshnessStatus(b, nowMs);
+    const diff = (levelWeight[sb.level] || 0) - (levelWeight[sa.level] || 0);
+    if (diff !== 0) return diff;
+    return String(a.storedAt || "").localeCompare(String(b.storedAt || ""));
+  });
+}
+
+function renderFridgeView() {
+  if (state.role !== "family") return;
+  const items = state.fridge?.items || [];
+  const logs = state.fridge?.logs || [];
+
+  const countBadge = document.getElementById("fridge-count-badge");
+  if (countBadge) countBadge.textContent = String(items.length);
+  const mobileBadge = document.getElementById("mobile-fridge-badge");
+  if (mobileBadge) {
+    mobileBadge.textContent = String(items.length);
+    mobileBadge.classList.toggle("hidden", items.length === 0);
+  }
+
+  document.querySelectorAll("[data-fridge-subtab]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.fridgeSubtab === state.fridgeSubtab);
+  });
+  document
+    .getElementById("fridge-stock-view")
+    ?.classList.toggle("hidden", state.fridgeSubtab !== "stock");
+  document
+    .getElementById("fridge-stats-view")
+    ?.classList.toggle("hidden", state.fridgeSubtab !== "stats");
+
+  if (state.fridgeSubtab === "stats") {
+    renderFridgeStatsView(logs);
+    return;
+  }
+
+  const nowMs = Date.now();
+  const zones = [
+    { key: "chiller", label: "🧊 冷藏室" },
+    { key: "freezer", label: "❄️ 冷冻室" },
+    { key: "pantry", label: "🧺 常温储物" }
+  ];
+
+  const zoneSummaryEl = document.getElementById("fridge-zone-summary");
+  if (zoneSummaryEl) {
+    zoneSummaryEl.innerHTML = zones
+      .map((z) => {
+        const zItems = items.filter((i) => i.zone === z.key);
+        const zUrgent = zItems.filter(
+          (i) => computeFreshnessStatus(i, nowMs).level === "urgent"
+        ).length;
+        const zGrams = zItems.reduce(
+          (sum, i) => sum + (Number.isFinite(i.grams) && i.grams > 0 ? i.grams : 0),
+          0
+        );
+        const active = state.fridgeFilter === `zone:${z.key}`;
+        return `
+          <button type="button" class="zone-summary-card ${
+            active ? "active" : ""
+          }" data-frg-filter="zone:${z.key}">
+            <div class="zone-summary-title">
+              <span>${z.label}</span>
+              ${zUrgent > 0 ? `<span class="zone-urgent-pill">${zUrgent} 临期</span>` : ""}
+            </div>
+            <div class="zone-summary-meta">
+              ${zItems.length} 样${zGrams > 0 ? ` · ${formatWeightGrams(zGrams)}` : ""}
+            </div>
+          </button>
+        `;
+      })
+      .join("");
+  }
+
+  const filterEl = document.getElementById("fridge-filter-list");
+  if (filterEl) {
+    const urgentCount = items.filter(
+      (i) => computeFreshnessStatus(i, nowMs).level === "urgent"
+    ).length;
+    const cookedCount = items.filter((i) => i.prepType === "cooked").length;
+    const filters = [
+      { key: "all", label: `全部 (${items.length})` },
+      { key: "urgent", label: `🚨 优先消灭 (${urgentCount})` },
+      { key: "cooked", label: `🍱 熟食/卤味 (${cookedCount})` },
+      { key: "zone:chiller", label: `🧊 冷藏 (${items.filter((i) => i.zone === "chiller").length})` },
+      { key: "zone:freezer", label: `❄️ 冷冻 (${items.filter((i) => i.zone === "freezer").length})` },
+      { key: "zone:pantry", label: `🧺 常温 (${items.filter((i) => i.zone === "pantry").length})` }
+    ];
+    filterEl.innerHTML = filters
+      .map(
+        (f) =>
+          `<button type="button" class="tag-chip ${
+            state.fridgeFilter === f.key ? "active" : ""
+          }" data-frg-filter="${escapeHtml(f.key)}">${escapeHtml(f.label)}</button>`
+      )
+      .join("");
+  }
+
+  const filtered = getFilteredFridgeItems();
+  const countLabel = document.getElementById("fridge-count-label");
+  if (countLabel) {
+    countLabel.textContent = `显示 ${filtered.length} / ${items.length} 样在库食材`;
+  }
+  const hasFilters = Boolean(state.fridgeSearch.trim()) || state.fridgeFilter !== "all";
+  document
+    .getElementById("fridge-clear-filters-btn")
+    ?.classList.toggle("hidden", !hasFilters);
+
+  const listEl = document.getElementById("fridge-list-container");
+  if (!listEl) return;
+
+  if (items.length === 0) {
+    listEl.innerHTML = `
+      <div class="empty-state-card">
+        <div>${getAmeibaoSvg({ mood: "empty", size: 112 })}</div>
+        <h3>冰箱还是空空的呀</h3>
+        <p class="muted-text">把冻在冷冻室的卤牛腱、冷藏室买的青菜或常温屯粮记进来，阿咩豹帮你盯着保鲜期，再也不会忘在角落～</p>
+        <div class="empty-state-actions">
+          <button type="button" class="btn btn-warm" id="empty-add-fridge-btn">+ 放入第一样食材</button>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  if (filtered.length === 0) {
+    listEl.innerHTML = `
+      <div class="empty-state-card">
+        <div>${getAmeibaoSvg({ mood: "empty", size: 108 })}</div>
+        <h3>没有找到匹配的冰箱食材</h3>
+        <p class="muted-text">换个关键词或重置筛选试试看～</p>
+        <div class="empty-state-actions">
+          <button type="button" class="btn btn-ice" id="empty-reset-fridge-btn">查看全部在库食材</button>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  const zoneText = { chiller: "🧊 冷藏", freezer: "❄️ 冷冻", pantry: "🧺 常温" };
+  const prepText = { raw: "🥩 生鲜", cooked: "🍱 熟食/卤味", ready: "🥛 开封即食" };
+
+  listEl.innerHTML = filtered
+    .map((item) => {
+      const st = computeFreshnessStatus(item, nowMs);
+      const grp = FOOD_GROUPS[item.foodGroup] || FOOD_GROUPS.other;
+      const weightText = formatWeightGrams(item.grams, { withJin: true });
+      return `
+        <article class="fridge-card freshness-${st.level}">
+          <div class="sourcing-card-top">
+            <div class="sourcing-card-title-row">
+              <h3 class="sourcing-card-title">${grp.emoji} ${escapeHtml(item.name)}</h3>
+              <span class="freshness-pill ${st.level}">
+                ${zoneText[item.zone] || ""} ${st.daysStored}天 · ${st.label}
+              </span>
+            </div>
+          </div>
+
+          <div class="fridge-tags-row">
+            <span class="mini-tag color-sky">${prepText[item.prepType] || "🥩 生鲜"}</span>
+            <span class="mini-tag color-sage">${grp.label}</span>
+            ${weightText ? `<span class="fridge-weight-pill">⚖️ ${escapeHtml(weightText)}</span>` : ""}
+            ${
+              item.quantityNote
+                ? `<span class="mini-tag color-wheat">${escapeHtml(item.quantityNote)}</span>`
+                : ""
+            }
+          </div>
+
+          ${item.note ? `<div class="sourcing-note-box">💡 ${escapeHtml(item.note)}</div>` : ""}
+
+          <div class="sourcing-card-actions">
+            <div class="sourcing-action-left">
+              <button type="button" class="btn btn-ice btn-sm" data-frg-eat-all="${escapeHtml(
+                item.id
+              )}">😋 吃完</button>
+              <button type="button" class="mini-pill-btn" data-frg-consume="${escapeHtml(
+                item.id
+              )}">✂️ 吃一部分</button>
+              <button type="button" class="mini-pill-btn" data-frg-find-recipe="${escapeHtml(
+                item.name
+              )}">🍳 找菜谱</button>
+            </div>
+            <div class="sourcing-action-right">
+              <button type="button" class="mini-link-btn" data-frg-edit="${escapeHtml(
+                item.id
+              )}">✏️ 编辑</button>
+              <button type="button" class="mini-link-btn danger" data-frg-discard-all="${escapeHtml(
+                item.id
+              )}">🗑️ 丢弃</button>
+            </div>
+          </div>
+        </article>
+      `;
+    })
+    .join("");
+}
+
+function renderFridgeStatsView(logs) {
+  document.querySelectorAll("[data-stats-days]").forEach((btn) => {
+    btn.classList.toggle("active", Number(btn.dataset.statsDays) === state.fridgeStatsDays);
+  });
+
+  const stats = computeFridgeStats(logs, state.fridgeStatsDays);
+  const cardsEl = document.getElementById("fridge-stats-cards");
+  if (cardsEl) {
+    const totalWeightMain = stats.eatGrams > 0 ? formatWeightGrams(stats.eatGrams) : "0g";
+    const totalWeightSub =
+      stats.eatGrams >= 100
+        ? `约 ${Number((stats.eatGrams / 500).toFixed(1))} 斤`
+        : "记录重量即可累加";
+    cardsEl.innerHTML = `
+      <div class="stats-kpi-card">
+        <div class="stats-kpi-label">🍽️ 吃掉次数</div>
+        <div class="stats-kpi-value">${stats.eatCount} 次</div>
+        <div class="stats-kpi-sub">含部分与整份消耗</div>
+      </div>
+      <div class="stats-kpi-card">
+        <div class="stats-kpi-label">⚖️ 累计炫掉重量</div>
+        <div class="stats-kpi-value">${escapeHtml(totalWeightMain)}</div>
+        <div class="stats-kpi-sub">${escapeHtml(totalWeightSub)}</div>
+      </div>
+      <div class="stats-kpi-card">
+        <div class="stats-kpi-label">🌈 吃过食材种类</div>
+        <div class="stats-kpi-value">${stats.uniqueIngredients} 种</div>
+        <div class="stats-kpi-sub">同名及近义词已归并</div>
+      </div>
+      <div class="stats-kpi-card">
+        <div class="stats-kpi-label">💚 不浪费率</div>
+        <div class="stats-kpi-value">${stats.saveRate}%</div>
+        <div class="stats-kpi-sub">${
+          stats.discardCount > 0 ? `丢弃 ${stats.discardCount} 次` : "近期零丢弃！太棒啦"
+        }</div>
+      </div>
+    `;
+  }
+
+  const adviceEl = document.getElementById("fridge-stats-advice");
+  if (adviceEl) {
+    adviceEl.textContent = `🦭 阿咩豹饮食观察：${stats.ameibaoAdvice}`;
+    adviceEl.classList.remove("hidden");
+  }
+
+  const groupsEl = document.getElementById("fridge-stats-groups");
+  if (groupsEl) {
+    if (stats.byGroup.length === 0) {
+      groupsEl.innerHTML = '<p class="muted-text">当前时间范围内还没有食用记录～</p>';
+    } else {
+      const maxCount = Math.max(1, ...stats.byGroup.map((g) => g.count));
+      groupsEl.innerHTML = stats.byGroup
+        .map((g) => {
+          const widthPct = Math.max(6, Math.round((g.count / maxCount) * 100));
+          const wStr = g.grams > 0 ? ` · ${formatWeightGrams(g.grams)}` : "";
+          return `
+            <div class="stats-bar-row">
+              <div class="stats-bar-head">
+                <span>${g.emoji} ${escapeHtml(g.label)}</span>
+                <span>${g.count} 次${escapeHtml(wStr)} (${g.sharePct}%)</span>
+              </div>
+              <div class="stats-bar-track">
+                <div class="stats-bar-fill" style="width:${widthPct}%;"></div>
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+    }
+  }
+
+  const topEl = document.getElementById("fridge-stats-top");
+  if (topEl) {
+    if (stats.topIngredients.length === 0) {
+      topEl.innerHTML = '<p class="muted-text">吃掉冰箱食材后这里会自动排出常吃 TOP 榜～</p>';
+    } else {
+      topEl.innerHTML = stats.topIngredients
+        .map((entry, idx) => {
+          const meta = FOOD_GROUPS[entry.foodGroup] || FOOD_GROUPS.other;
+          const wStr = entry.grams > 0 ? ` · ${formatWeightGrams(entry.grams)}` : "";
+          return `
+            <div class="stats-top-row">
+              <span>
+                <span class="stats-rank-badge">${idx + 1}</span>
+                ${meta.emoji} <strong>${escapeHtml(entry.name)}</strong>
+              </span>
+              <span class="muted-text" style="font-weight:700;color:var(--text-sub);">${entry.count} 次${escapeHtml(wStr)}</span>
+            </div>
+          `;
+        })
+        .join("");
+    }
+  }
+
+  const logsCountEl = document.getElementById("fridge-logs-count-label");
+  if (logsCountEl) {
+    logsCountEl.textContent = `累计永久留存 ${logs.length} 条记录`;
+  }
+
+  const logsEl = document.getElementById("fridge-logs-list");
+  if (logsEl) {
+    if (logs.length === 0) {
+      logsEl.innerHTML =
+        '<p class="muted-text">还没有出库记录哦，平时吃完或清理食材都会安全存放在这里。</p>';
+    } else {
+      const zoneShort = { chiller: "冷藏", freezer: "冷冻", pantry: "常温" };
+      logsEl.innerHTML = logs
+        .slice(0, 60)
+        .map((log) => {
+          const grp = FOOD_GROUPS[log.foodGroup] || FOOD_GROUPS.other;
+          const dateStr = log.actedAt ? log.actedAt.slice(0, 10) : "";
+          const wText = log.grams > 0 ? formatWeightGrams(log.grams) : log.quantityNote || "";
+          const isDiscard = log.action === "discard";
+          return `
+            <div class="fridge-log-row">
+              <div class="fridge-log-main">
+                <div class="fridge-log-title">
+                  <span class="mini-tag ${isDiscard ? "color-coral" : "color-sage"}">${
+                    isDiscard ? "🗑️ 丢弃" : "😋 吃掉"
+                  }</span>
+                  <span>${grp.emoji} ${escapeHtml(log.name)}</span>
+                  ${wText ? `<span class="fridge-weight-pill">${escapeHtml(wText)}</span>` : ""}
+                  ${
+                    log.recipeTitle
+                      ? `<span class="mini-tag color-gold">🍳 ${escapeHtml(log.recipeTitle)}</span>`
+                      : ""
+                  }
+                </div>
+                <div class="muted-text">
+                  ${escapeHtml(dateStr)} · 原存${zoneShort[log.zone] || "冰箱"}
+                </div>
+              </div>
+              <div class="fridge-log-actions">
+                <button type="button" class="mini-pill-btn" data-frg-undo-log="${escapeHtml(
+                  log.id
+                )}">↩️ 撤销回冰箱</button>
+                <button type="button" class="mini-pill-btn" data-frg-rebuy="${escapeHtml(
+                  log.id
+                )}">🔄 再买一份</button>
+                <button type="button" class="mini-link-btn danger" data-frg-del-log="${escapeHtml(
+                  log.id
+                )}" aria-label="删除流水">✕</button>
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+    }
+  }
+}
+
 function renderAll() {
   renderFilterChips();
   renderRecipeGrid();
   renderWishlistPane();
   renderSourcingView();
+  renderFridgeView();
   updateDefaultSpeech();
 }
 
@@ -1061,6 +1545,8 @@ function renderRecipeDetailContent(recipe) {
     if (!items || items.length === 0) {
       return `<p class="muted-text">${emptyIngMsg}</p>`;
     }
+    const fridgeItems = isFamily ? state.fridge?.items || [] : [];
+    const zoneShort = { freezer: "冷冻", chiller: "冷藏", pantry: "常温" };
     return `<div class="ing-pill-list">${items
       .map((ing) => {
         const match = findSourcingForIngredient(ing.name, sourcingItems);
@@ -1070,12 +1556,20 @@ function renderRecipeDetailContent(recipe) {
                 match.id
               )}" title="查看买菜渠道心得">🛒 ${escapeHtml(match.channel)}</button>`
             : "";
+        const frgList = isFamily ? findFridgeMatchesForIngredient(ing.name, fridgeItems) : [];
+        const frgTop = frgList[0] || null;
+        const fridgeBadge = frgTop
+          ? `<span class="mini-tag color-sage">🧊 ${
+              frgTop.grams ? formatWeightGrams(frgTop.grams) : zoneShort[frgTop.zone] || "有库存"
+            }</span>`
+          : "";
         return `
           <div class="ing-row-item">
             <button type="button" class="ing-search-link" data-search-ing="${escapeHtml(
               ing.name
             )}" title="搜搜还有哪些菜用到它">${escapeHtml(ing.name)}</button>
             <div class="detail-ing-right">
+              ${fridgeBadge}
               ${channelBadge}
               <span class="ing-amount-tag">${escapeHtml(ing.amount || "适量")}</span>
             </div>
@@ -1486,6 +1980,310 @@ async function saveSourcingForm() {
   }
 }
 
+function renderFridgeEditorPickers() {
+  document.querySelectorAll("[data-frg-zone]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.frgZone === state.fridgeEditor.zone);
+  });
+  document.querySelectorAll("[data-frg-prep]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.frgPrep === state.fridgeEditor.prepType);
+  });
+  const groupPicker = document.getElementById("fridge-group-picker");
+  if (groupPicker) {
+    groupPicker.innerHTML = Object.entries(FOOD_GROUPS)
+      .map(([key, meta]) => {
+        const active = state.fridgeEditor.foodGroup === key;
+        return `<button type="button" class="tag-chip ${
+          active ? "active" : ""
+        }" data-frg-group="${escapeHtml(key)}">${meta.emoji} ${escapeHtml(meta.label)}</button>`;
+      })
+      .join("");
+  }
+}
+
+function updateFridgeWeightPreview() {
+  const input = document.getElementById("fridge-weight-input");
+  const preview = document.getElementById("fridge-weight-preview");
+  if (!input || !preview) return;
+  const val = input.value.trim();
+  if (!val) {
+    preview.textContent = "";
+    return;
+  }
+  const grams = parseWeightToGrams(val);
+  preview.textContent = grams
+    ? `= ${formatWeightGrams(grams, { withJin: true })}`
+    : "（未识别重量，将仅作备注）";
+}
+
+function openFridgeEditor(item = null, prefill = null) {
+  if (state.role !== "family") return;
+  const isEdit = Boolean(item?.id);
+  const src = item || prefill || {};
+  const initPrep = src.prepType || "raw";
+  const initZone = src.zone || "chiller";
+  const initGroup =
+    src.foodGroup && FOOD_GROUPS[src.foodGroup]
+      ? src.foodGroup
+      : inferFoodGroup(src.name || "", initPrep);
+  const defaultFresh =
+    src.freshDays || getDefaultFreshDays(initZone, initGroup, initPrep, src.name || "");
+
+  state.fridgeEditor = {
+    id: isEdit ? item.id : null,
+    dirty: false,
+    zone: initZone,
+    prepType: initPrep,
+    foodGroup: initGroup,
+    groupManual: Boolean(isEdit || src.foodGroup),
+    freshManual: Boolean(isEdit && item.freshDays)
+  };
+
+  document.getElementById("fridge-editor-title").textContent = isEdit
+    ? `✏️ 编辑食材：${item.name}`
+    : "🧊 放入冰箱食材";
+  document.getElementById("fridge-name").value = src.name || "";
+  document.getElementById("fridge-weight-input").value =
+    Number.isFinite(src.grams) && src.grams > 0 ? `${Math.round(src.grams)}g` : src.weightText || "";
+  document.getElementById("fridge-qty-input").value = src.quantityNote || "";
+  document.getElementById("fridge-stored-date").value = toLocalDateStr(
+    src.storedAt || new Date()
+  );
+  document.getElementById("fridge-fresh-days").value = String(defaultFresh);
+  document.getElementById("fridge-note").value = src.note || "";
+  document
+    .getElementById("delete-fridge-item-btn")
+    .classList.toggle("hidden", !isEdit);
+
+  renderFridgeEditorPickers();
+  updateFridgeWeightPreview();
+  openModal("fridge-editor-modal");
+  setTimeout(() => {
+    document.getElementById("fridge-name")?.focus();
+  }, 50);
+}
+
+async function saveFridgeForm() {
+  const name = document.getElementById("fridge-name").value.trim();
+  if (!name) {
+    showToast("请先填写食材名称哦～");
+    document.getElementById("fridge-name").focus();
+    return;
+  }
+
+  const weightText = document.getElementById("fridge-weight-input").value.trim();
+  const grams = parseWeightToGrams(weightText);
+  const dateStr = document.getElementById("fridge-stored-date").value;
+  let storedAt = new Date().toISOString();
+  if (dateStr) {
+    storedAt =
+      dateStr === toLocalDateStr()
+        ? new Date().toISOString()
+        : new Date(`${dateStr}T00:00:00`).toISOString();
+  }
+  const freshDaysVal = Number(document.getElementById("fridge-fresh-days").value);
+  const payload = {
+    name,
+    zone: state.fridgeEditor.zone,
+    prepType: state.fridgeEditor.prepType,
+    foodGroup: state.fridgeEditor.foodGroup,
+    grams,
+    weightText,
+    quantityNote: document.getElementById("fridge-qty-input").value.trim(),
+    storedAt,
+    freshDays:
+      Number.isFinite(freshDaysVal) && freshDaysVal >= 1 && freshDaysVal <= 365
+        ? Math.round(freshDaysVal)
+        : undefined,
+    note: document.getElementById("fridge-note").value.trim()
+  };
+
+  const btn = document.getElementById("save-fridge-btn");
+  btn.disabled = true;
+  btn.textContent = "保存中…";
+  try {
+    const res = state.fridgeEditor.id
+      ? await api.updateFridgeItem(state.fridgeEditor.id, payload)
+      : await api.createFridgeItem(payload);
+    if (res.fridge) state.fridge = res.fridge;
+    state.fridgeEditor.dirty = false;
+    persistLocalSnapshot();
+    renderAll();
+    closeModal("fridge-editor-modal");
+    showToast(`已存入冰箱记录：${name}`);
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "存入冰箱";
+  }
+}
+
+function updateFridgeConsumePreview() {
+  const input = document.getElementById("fridge-consume-weight");
+  const preview = document.getElementById("fridge-consume-preview");
+  if (!input || !preview) return;
+  const val = input.value.trim();
+  if (!val) {
+    preview.textContent = "（将全部清出冰箱）";
+    return;
+  }
+  const g = parseWeightToGrams(val);
+  preview.textContent = g ? `= ${formatWeightGrams(g, { withJin: true })}` : "（未识别为克数）";
+}
+
+function openFridgeConsumeModal(itemId, defaultAction = "eat") {
+  const item = (state.fridge?.items || []).find((x) => x.id === itemId);
+  if (!item) return;
+
+  state.fridgeConsume = { itemId, action: defaultAction };
+  const grp = FOOD_GROUPS[item.foodGroup] || FOOD_GROUPS.other;
+  const weightDesc = item.grams ? formatWeightGrams(item.grams, { withJin: true }) : "未记克数";
+
+  document.getElementById("fridge-consume-title").textContent = `✂️ 记录出库：${item.name}`;
+  document.getElementById(
+    "fridge-consume-item-summary"
+  ).innerHTML = `<strong>${grp.emoji} ${escapeHtml(item.name)}</strong> · 当前剩余：<strong>${escapeHtml(
+    weightDesc
+  )}</strong>${item.quantityNote ? `（${escapeHtml(item.quantityNote)}）` : ""}`;
+
+  document.querySelectorAll("[data-consume-action]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.consumeAction === state.fridgeConsume.action);
+  });
+
+  const ratiosEl = document.getElementById("fridge-consume-ratios");
+  if (item.grams && item.grams > 0) {
+    const r1 = Math.round(item.grams / 3);
+    const r2 = Math.round(item.grams / 2);
+    const r3 = Math.round((item.grams * 2) / 3);
+    ratiosEl.innerHTML = `
+      <button type="button" class="mini-pill-btn" data-consume-grams="${r1}">吃 1/3 (${r1}g)</button>
+      <button type="button" class="mini-pill-btn" data-consume-grams="${r2}">吃一半 (${r2}g)</button>
+      <button type="button" class="mini-pill-btn" data-consume-grams="${r3}">吃 2/3 (${r3}g)</button>
+      <button type="button" class="mini-pill-btn" data-consume-grams="">全部吃完 (${Math.round(item.grams)}g)</button>
+    `;
+    document.getElementById("fridge-consume-weight").value = `${r2}g`;
+  } else {
+    ratiosEl.innerHTML = `<button type="button" class="mini-pill-btn" data-consume-grams="">全部清出</button>`;
+    document.getElementById("fridge-consume-weight").value = "";
+  }
+  document.getElementById("fridge-consume-recipe").value = "";
+  updateFridgeConsumePreview();
+  openModal("fridge-consume-modal");
+}
+
+async function saveFridgeConsumeForm() {
+  const item = (state.fridge?.items || []).find((x) => x.id === state.fridgeConsume.itemId);
+  if (!item) return;
+
+  const weightStr = document.getElementById("fridge-consume-weight").value.trim();
+  const reqGrams = parseWeightToGrams(weightStr);
+  const clearAll = !weightStr;
+  const recipeTitle = document.getElementById("fridge-consume-recipe").value.trim();
+
+  const btn = document.getElementById("save-fridge-consume-btn");
+  btn.disabled = true;
+  btn.textContent = "记账中…";
+  try {
+    const res = await api.consumeFridgeItem({
+      id: item.id,
+      action: state.fridgeConsume.action,
+      grams: reqGrams,
+      clearAll,
+      recipeTitle
+    });
+    if (res.fridge) state.fridge = res.fridge;
+    persistLocalSnapshot();
+    renderAll();
+    closeModal("fridge-consume-modal");
+    const msg =
+      state.fridgeConsume.action === "discard"
+        ? `已清理「${item.name}」并记录`
+        : reqGrams && item.grams && reqGrams < item.grams && !clearAll
+          ? `😋 已记账吃掉 ${formatWeightGrams(reqGrams)}「${item.name}」`
+          : `😋 已吃完「${item.name}」并记入饮食账本！`;
+    showToast(msg);
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "确认出库记账";
+  }
+}
+
+function openCookDeductModal(recipe) {
+  const fridgeItems = state.fridge?.items || [];
+  if (!recipe || fridgeItems.length === 0) return;
+
+  const matches = findFridgeMatchesForRecipe(recipe, fridgeItems);
+  if (matches.length === 0) return;
+
+  const recipeIngs = [...(recipe.mainIngredients || []), ...(recipe.seasonings || [])];
+  const entries = matches.map((frgItem) => {
+    let recipeGrams = null;
+    for (const ing of recipeIngs) {
+      const ingName = typeof ing === "string" ? ing : ing?.name;
+      const amt = typeof ing === "string" ? "" : ing?.amount;
+      if (ingName && findFridgeMatchesForIngredient(ingName, [frgItem]).length > 0) {
+        const g = parseWeightToGrams(amt);
+        if (g) {
+          recipeGrams = g;
+          break;
+        }
+      }
+    }
+    return { item: frgItem, recipeGrams };
+  });
+
+  state.cookDeduct = {
+    recipeTitle: recipe.title || "",
+    matches: entries
+  };
+
+  document.getElementById(
+    "cook-deduct-title"
+  ).textContent = `🧊 做完「${recipe.title}」，顺手扣减冰箱吗？`;
+  const listEl = document.getElementById("cook-deduct-list");
+  listEl.innerHTML = entries
+    .map(({ item, recipeGrams }) => {
+      const grp = FOOD_GROUPS[item.foodGroup] || FOOD_GROUPS.other;
+      const canUseRecipeAmt =
+        recipeGrams && item.grams && recipeGrams > 0 && recipeGrams < item.grams;
+      const canHalf = item.grams && item.grams > 0;
+      const halfAmt = canHalf ? Math.round(item.grams / 2) : 0;
+
+      const options = [];
+      if (canUseRecipeAmt) {
+        options.push(
+          `<option value="${recipeGrams}" selected>按菜谱扣减 ${formatWeightGrams(recipeGrams)}</option>`
+        );
+      }
+      if (canHalf) {
+        options.push(`<option value="${halfAmt}">扣减一半 (${halfAmt}g)</option>`);
+      }
+      options.push(
+        `<option value="ALL" ${!canUseRecipeAmt ? "selected" : ""}>全部吃完清出</option>`
+      );
+
+      return `
+        <div class="cook-deduct-row" data-deduct-id="${escapeHtml(item.id)}">
+          <label class="cook-deduct-check">
+            <input type="checkbox" checked data-deduct-check="${escapeHtml(item.id)}" />
+            <span>${grp.emoji} ${escapeHtml(item.name)}</span>
+            <span class="muted-text">${
+              item.grams ? `剩 ${formatWeightGrams(item.grams)}` : item.quantityNote || ""
+            }</span>
+          </label>
+          <select class="cook-deduct-mode" data-deduct-select="${escapeHtml(item.id)}">
+            ${options.join("")}
+          </select>
+        </div>
+      `;
+    })
+    .join("");
+
+  openModal("cook-deduct-modal");
+}
+
 function renderSettingsModal() {
   const toggleBtn = document.getElementById("settings-chef-toggle");
   toggleBtn.textContent = state.chefMode ? "已开启主厨模式（点此关闭）" : "开启主厨模式";
@@ -1577,6 +2375,7 @@ function persistLocalSnapshot() {
     index: state.index,
     wishlist: state.wishlist,
     sourcing: state.sourcing,
+    fridge: state.fridge,
     savedAt: Date.now()
   });
 }
@@ -1612,6 +2411,10 @@ async function toggleWishlistItem(recipeId) {
 
 async function handleCookDish(recipeId) {
   if (state.role !== "family") return;
+  const cachedRecipe =
+    state.recipeCache.get(recipeId) ||
+    state.index.recipes.find((r) => r.id === recipeId) ||
+    null;
   try {
     const res = await api.markCooked(recipeId);
     if (res.wishlist) state.wishlist = res.wishlist;
@@ -1619,11 +2422,19 @@ async function handleCookDish(recipeId) {
     state.recipeCache.delete(recipeId);
     persistLocalSnapshot();
     renderAll();
-    showCelebration(
-      "happyFed",
-      "投喂阿咩豹成功 +1！",
-      "热腾腾的一餐做好啦，今天也辛苦大厨～"
-    );
+
+    const matchedFridge = cachedRecipe
+      ? findFridgeMatchesForRecipe(cachedRecipe, state.fridge?.items || [])
+      : [];
+    if (matchedFridge.length > 0) {
+      openCookDeductModal(cachedRecipe);
+    } else {
+      showCelebration(
+        "happyFed",
+        "投喂阿咩豹成功 +1！",
+        "热腾腾的一餐做好啦，今天也辛苦大厨～"
+      );
+    }
   } catch (err) {
     showToast(err.message);
   }
@@ -1635,6 +2446,7 @@ async function loadInitialWorkspace() {
     state.index = cached.index;
     state.wishlist = cached.wishlist || state.wishlist;
     state.sourcing = cached.sourcing || { items: [] };
+    state.fridge = cached.fridge || { items: [], logs: [] };
     state.mode = cached.mode || state.mode;
     state.guestEnabled = Boolean(cached.guestEnabled ?? state.guestEnabled);
     renderAppShell();
@@ -1647,6 +2459,7 @@ async function loadInitialWorkspace() {
     state.index = data.index;
     state.wishlist = data.wishlist || state.wishlist;
     state.sourcing = data.sourcing || { items: [] };
+    state.fridge = data.fridge || { items: [], logs: [] };
     state.mode = data.mode || state.mode;
     state.lastSyncAt = Date.now();
     persistLocalSnapshot();
@@ -1670,7 +2483,10 @@ async function maybeSilentRefresh() {
   if (Date.now() - state.lastSyncAt < SILENT_SYNC_INTERVAL_MS) return;
   const editorOpen = !document.getElementById("recipe-editor-modal")?.classList.contains("hidden");
   const srcEditorOpen = !document.getElementById("sourcing-editor-modal")?.classList.contains("hidden");
-  if (editorOpen || srcEditorOpen) return;
+  const frgEditorOpen = !document.getElementById("fridge-editor-modal")?.classList.contains("hidden");
+  const frgConsumeOpen = !document.getElementById("fridge-consume-modal")?.classList.contains("hidden");
+  const cookDeductOpen = !document.getElementById("cook-deduct-modal")?.classList.contains("hidden");
+  if (editorOpen || srcEditorOpen || frgEditorOpen || frgConsumeOpen || cookDeductOpen) return;
 
   try {
     const data = await api.bootstrap();
@@ -1680,6 +2496,7 @@ async function maybeSilentRefresh() {
     state.index = data.index;
     state.wishlist = data.wishlist || state.wishlist;
     state.sourcing = data.sourcing || { items: [] };
+    state.fridge = data.fridge || { items: [], logs: [] };
     persistLocalSnapshot();
     applyRoleUi();
     applyChefModeUi();
@@ -1713,6 +2530,7 @@ async function initApp() {
       state.index = cached.index;
       state.wishlist = cached.wishlist || state.wishlist;
       state.sourcing = cached.sourcing || { items: [] };
+      state.fridge = cached.fridge || { items: [], logs: [] };
       renderAppShell();
       showToast("当前处于离线浏览模式");
       return;
@@ -1727,8 +2545,16 @@ async function initApp() {
 }
 
 function switchDesktopTab(tab) {
-  state.desktopTab = tab === "sourcing" ? "sourcing" : "recipes";
-  state.mobileTab = state.desktopTab === "sourcing" ? "sourcing" : "catalog";
+  if (tab === "fridge" && state.role !== "family") {
+    tab = "recipes";
+  }
+  state.desktopTab = tab === "sourcing" ? "sourcing" : tab === "fridge" ? "fridge" : "recipes";
+  state.mobileTab =
+    state.desktopTab === "sourcing"
+      ? "sourcing"
+      : state.desktopTab === "fridge"
+        ? "fridge"
+        : "catalog";
   applyRoleUi();
   applyChefModeUi();
 }
@@ -1744,11 +2570,12 @@ function switchMobileTab(tab) {
     handleLogout();
     return;
   }
-  if (tab === "wishlist" && state.role !== "family") {
+  if ((tab === "wishlist" || tab === "fridge") && state.role !== "family") {
     return;
   }
   state.mobileTab = tab;
-  state.desktopTab = tab === "sourcing" ? "sourcing" : "recipes";
+  state.desktopTab =
+    tab === "sourcing" ? "sourcing" : tab === "fridge" ? "fridge" : "recipes";
   applyRoleUi();
   if (tab === "wishlist") {
     ensureWishlistRecipesLoaded();
@@ -1760,6 +2587,14 @@ async function handleLogout() {
   await api.logout();
   state.authenticated = false;
   state.role = "family";
+  state.fridge = { items: [], logs: [] };
+  state.wishlist = {
+    items: [],
+    checkedIngredients: {},
+    customItems: [],
+    feedCount: 0,
+    history: []
+  };
   state.recipeCache.clear();
   closeModal("settings-modal");
   closeModal("recipe-detail-modal");
@@ -1930,9 +2765,10 @@ function bindEvents() {
         const res = await api.seedStarters();
         if (res.index) state.index = res.index;
         if (res.sourcing) state.sourcing = res.sourcing;
+        if (res.fridge) state.fridge = res.fridge;
         persistLocalSnapshot();
         renderAll();
-        showToast("阿咩豹摆上了示例菜和好物渠道！");
+        showToast("阿咩豹摆上了示例菜、好物与冰箱食材！");
       } catch (err) {
         showToast(err.message);
       }
@@ -1977,6 +2813,19 @@ function bindEvents() {
 
   document.getElementById("wishlist-pane").addEventListener("click", async (e) => {
     if (state.role !== "family") return;
+    const toFridgeBtn = e.target.closest("[data-pantry-to-fridge]");
+    if (toFridgeBtn) {
+      e.stopPropagation();
+      const name = toFridgeBtn.dataset.pantryToFridge || "";
+      const rawAmt = toFridgeBtn.dataset.pantryAmount || "";
+      const grams = parseWeightToGrams(rawAmt.replace(/^共\s*/, ""));
+      openFridgeEditor(null, {
+        name,
+        grams,
+        quantityNote: grams ? "" : rawAmt === "适量" ? "" : rawAmt
+      });
+      return;
+    }
     const openTarget = e.target.closest("[data-open-recipe]");
     if (openTarget) {
       openRecipeDetail(openTarget.dataset.openRecipe);
@@ -2239,6 +3088,364 @@ function bindEvents() {
   sourcingForm.addEventListener("submit", (e) => {
     e.preventDefault();
     saveSourcingForm();
+  });
+
+  // Fridge pane & modal events
+  const frgSearchInput = document.getElementById("fridge-search-input");
+  const frgClearSearchBtn = document.getElementById("fridge-clear-search-btn");
+  frgSearchInput.addEventListener("input", () => {
+    state.fridgeSearch = frgSearchInput.value;
+    frgClearSearchBtn.classList.toggle("hidden", !state.fridgeSearch);
+    clearTimeout(fridgeSearchDebounceTimer);
+    fridgeSearchDebounceTimer = setTimeout(() => {
+      renderFridgeView();
+    }, 120);
+  });
+  frgClearSearchBtn.addEventListener("click", () => {
+    clearTimeout(fridgeSearchDebounceTimer);
+    state.fridgeSearch = "";
+    frgSearchInput.value = "";
+    frgClearSearchBtn.classList.add("hidden");
+    renderFridgeView();
+  });
+
+  document.getElementById("add-fridge-btn").addEventListener("click", () => {
+    openFridgeEditor(null);
+  });
+
+  document.getElementById("fridge-clear-filters-btn").addEventListener("click", () => {
+    state.fridgeSearch = "";
+    frgSearchInput.value = "";
+    frgClearSearchBtn.classList.add("hidden");
+    state.fridgeFilter = "all";
+    renderFridgeView();
+  });
+
+  document.getElementById("fridge-pane").addEventListener("click", async (e) => {
+    if (state.role !== "family") return;
+
+    const subtabBtn = e.target.closest("[data-fridge-subtab]");
+    if (subtabBtn) {
+      state.fridgeSubtab = subtabBtn.dataset.fridgeSubtab === "stats" ? "stats" : "stock";
+      renderFridgeView();
+      return;
+    }
+
+    const filterBtn = e.target.closest("[data-frg-filter]");
+    if (filterBtn) {
+      const val = filterBtn.dataset.frgFilter;
+      state.fridgeFilter = state.fridgeFilter === val && val !== "all" ? "all" : val;
+      renderFridgeView();
+      return;
+    }
+
+    if (e.target.closest("#empty-add-fridge-btn")) {
+      openFridgeEditor(null);
+      return;
+    }
+    if (e.target.closest("#empty-reset-fridge-btn")) {
+      state.fridgeSearch = "";
+      frgSearchInput.value = "";
+      frgClearSearchBtn.classList.add("hidden");
+      state.fridgeFilter = "all";
+      renderFridgeView();
+      return;
+    }
+
+    const eatAllBtn = e.target.closest("[data-frg-eat-all]");
+    if (eatAllBtn) {
+      const id = eatAllBtn.dataset.frgEatAll;
+      const item = (state.fridge?.items || []).find((x) => x.id === id);
+      if (!item) return;
+      try {
+        const res = await api.consumeFridgeItem({ id, action: "eat", clearAll: true });
+        if (res.fridge) state.fridge = res.fridge;
+        persistLocalSnapshot();
+        renderAll();
+        showToast(`😋 已吃完「${item.name}」并记入饮食账本！`);
+      } catch (err) {
+        showToast(err.message);
+      }
+      return;
+    }
+
+    const discardAllBtn = e.target.closest("[data-frg-discard-all]");
+    if (discardAllBtn) {
+      const id = discardAllBtn.dataset.frgDiscardAll;
+      const item = (state.fridge?.items || []).find((x) => x.id === id);
+      if (!item) return;
+      if (!window.confirm(`确定要把「${item.name}」标记为坏掉丢弃吗？\n它会保留在历史记录里并计入浪费率统计。`)) {
+        return;
+      }
+      try {
+        const res = await api.consumeFridgeItem({ id, action: "discard", clearAll: true });
+        if (res.fridge) state.fridge = res.fridge;
+        persistLocalSnapshot();
+        renderAll();
+        showToast(`已记录丢弃「${item.name}」`);
+      } catch (err) {
+        showToast(err.message);
+      }
+      return;
+    }
+
+    const consumeBtn = e.target.closest("[data-frg-consume]");
+    if (consumeBtn) {
+      openFridgeConsumeModal(consumeBtn.dataset.frgConsume, "eat");
+      return;
+    }
+
+    const findRecipeBtn = e.target.closest("[data-frg-find-recipe]");
+    if (findRecipeBtn) {
+      const kw = findRecipeBtn.dataset.frgFindRecipe;
+      state.search = kw;
+      searchInput.value = kw;
+      clearSearchBtn.classList.remove("hidden");
+      switchDesktopTab("recipes");
+      renderAll();
+      showToast(`已帮你筛选可用到「${kw}」的菜谱`);
+      return;
+    }
+
+    const editBtn = e.target.closest("[data-frg-edit]");
+    if (editBtn) {
+      const item = (state.fridge?.items || []).find((x) => x.id === editBtn.dataset.frgEdit);
+      if (item) openFridgeEditor(item);
+      return;
+    }
+
+    const statsDaysBtn = e.target.closest("[data-stats-days]");
+    if (statsDaysBtn) {
+      state.fridgeStatsDays = Number(statsDaysBtn.dataset.statsDays);
+      renderFridgeView();
+      return;
+    }
+
+    const undoLogBtn = e.target.closest("[data-frg-undo-log]");
+    if (undoLogBtn) {
+      try {
+        const res = await api.undoFridgeLog(undoLogBtn.dataset.frgUndoLog);
+        if (res.fridge) state.fridge = res.fridge;
+        persistLocalSnapshot();
+        renderAll();
+        showToast("↩️ 已撤销记录并恢复回冰箱库存");
+      } catch (err) {
+        showToast(err.message);
+      }
+      return;
+    }
+
+    const rebuyBtn = e.target.closest("[data-frg-rebuy]");
+    if (rebuyBtn) {
+      const log = (state.fridge?.logs || []).find((l) => l.id === rebuyBtn.dataset.frgRebuy);
+      if (log) {
+        openFridgeEditor(null, {
+          name: log.name,
+          zone: log.zone,
+          prepType: log.prepType,
+          foodGroup: log.foodGroup,
+          grams: log.grams,
+          quantityNote: log.quantityNote
+        });
+      }
+      return;
+    }
+
+    const delLogBtn = e.target.closest("[data-frg-del-log]");
+    if (delLogBtn) {
+      if (!window.confirm("确定彻底删除这条历史流水吗？删除后将不再计入 7天/30天/1年 统计。")) {
+        return;
+      }
+      try {
+        const res = await api.deleteFridgeLog(delLogBtn.dataset.frgDelLog);
+        if (res.fridge) state.fridge = res.fridge;
+        persistLocalSnapshot();
+        renderAll();
+        showToast("已删除该条历史流水");
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+  });
+
+  // Fridge editor modal events
+  const fridgeForm = document.getElementById("fridge-editor-form");
+  const syncFridgeDefaultFreshDays = () => {
+    if (state.fridgeEditor.freshManual) return;
+    const name = document.getElementById("fridge-name").value.trim();
+    const d = getDefaultFreshDays(
+      state.fridgeEditor.zone,
+      state.fridgeEditor.foodGroup,
+      state.fridgeEditor.prepType,
+      name
+    );
+    document.getElementById("fridge-fresh-days").value = String(d);
+  };
+
+  fridgeForm.addEventListener("input", (e) => {
+    state.fridgeEditor.dirty = true;
+    if (e.target.id === "fridge-name") {
+      if (!state.fridgeEditor.groupManual) {
+        state.fridgeEditor.foodGroup = inferFoodGroup(
+          e.target.value,
+          state.fridgeEditor.prepType
+        );
+        renderFridgeEditorPickers();
+      }
+      syncFridgeDefaultFreshDays();
+    } else if (e.target.id === "fridge-weight-input") {
+      updateFridgeWeightPreview();
+    } else if (e.target.id === "fridge-fresh-days") {
+      state.fridgeEditor.freshManual = Boolean(e.target.value.trim());
+    }
+  });
+
+  document.getElementById("fridge-zone-picker").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-frg-zone]");
+    if (!btn) return;
+    state.fridgeEditor.zone = btn.dataset.frgZone;
+    state.fridgeEditor.dirty = true;
+    renderFridgeEditorPickers();
+    syncFridgeDefaultFreshDays();
+  });
+
+  document.getElementById("fridge-prep-picker").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-frg-prep]");
+    if (!btn) return;
+    state.fridgeEditor.prepType = btn.dataset.frgPrep;
+    if (!state.fridgeEditor.groupManual) {
+      state.fridgeEditor.foodGroup = inferFoodGroup(
+        document.getElementById("fridge-name").value,
+        state.fridgeEditor.prepType
+      );
+    }
+    state.fridgeEditor.dirty = true;
+    renderFridgeEditorPickers();
+    syncFridgeDefaultFreshDays();
+  });
+
+  document.getElementById("fridge-group-picker").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-frg-group]");
+    if (!btn) return;
+    state.fridgeEditor.foodGroup = btn.dataset.frgGroup;
+    state.fridgeEditor.groupManual = true;
+    state.fridgeEditor.dirty = true;
+    renderFridgeEditorPickers();
+    syncFridgeDefaultFreshDays();
+  });
+
+  document.getElementById("fridge-quick-dates").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-quick-days]");
+    if (!btn) return;
+    const daysAgo = Number(btn.dataset.quickDays || 0);
+    document.getElementById("fridge-stored-date").value = toLocalDateStr(
+      new Date(Date.now() - daysAgo * 86_400_000)
+    );
+    state.fridgeEditor.dirty = true;
+  });
+
+  document.getElementById("delete-fridge-item-btn").addEventListener("click", async () => {
+    const id = state.fridgeEditor.id;
+    if (!id) return;
+    if (!window.confirm("确定彻底删除这条误录食材吗？（不计入食用或丢弃统计）")) return;
+    try {
+      const res = await api.deleteFridgeItem(id);
+      if (res.fridge) state.fridge = res.fridge;
+      state.fridgeEditor.dirty = false;
+      persistLocalSnapshot();
+      closeModal("fridge-editor-modal");
+      renderAll();
+      showToast("已删除该条误录食材");
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  fridgeForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    saveFridgeForm();
+  });
+
+  // Fridge consume modal events
+  document.getElementById("fridge-consume-action-picker").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-consume-action]");
+    if (!btn) return;
+    state.fridgeConsume.action = btn.dataset.consumeAction === "discard" ? "discard" : "eat";
+    document.querySelectorAll("[data-consume-action]").forEach((el) => {
+      el.classList.toggle("active", el.dataset.consumeAction === state.fridgeConsume.action);
+    });
+  });
+
+  document.getElementById("fridge-consume-ratios").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-consume-grams]");
+    if (!btn) return;
+    const g = btn.dataset.consumeGrams;
+    document.getElementById("fridge-consume-weight").value = g ? `${g}g` : "";
+    updateFridgeConsumePreview();
+  });
+
+  document
+    .getElementById("fridge-consume-weight")
+    .addEventListener("input", updateFridgeConsumePreview);
+
+  document.getElementById("fridge-consume-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    saveFridgeConsumeForm();
+  });
+
+  // Cook deduct modal events
+  document.getElementById("cook-deduct-skip-btn").addEventListener("click", () => {
+    closeModal("cook-deduct-modal");
+    showCelebration(
+      "happyFed",
+      "投喂阿咩豹成功 +1！",
+      "热腾腾的一餐做好啦，今天也辛苦大厨～"
+    );
+  });
+
+  document.getElementById("cook-deduct-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const entries = [];
+    for (const { item } of state.cookDeduct.matches || []) {
+      const cb = document.querySelector(`[data-deduct-check="${item.id}"]`);
+      const sel = document.querySelector(`[data-deduct-select="${item.id}"]`);
+      if (!cb?.checked) continue;
+      const val = sel?.value || "ALL";
+      if (val === "ALL") {
+        entries.push({ id: item.id, action: "eat", clearAll: true });
+      } else {
+        const g = Number(val);
+        entries.push({
+          id: item.id,
+          action: "eat",
+          grams: Number.isFinite(g) && g > 0 ? g : null,
+          clearAll: !(Number.isFinite(g) && g > 0)
+        });
+      }
+    }
+
+    const btn = document.getElementById("cook-deduct-confirm-btn");
+    btn.disabled = true;
+    try {
+      if (entries.length > 0) {
+        const res = await api.consumeFridgeBatch(entries, state.cookDeduct.recipeTitle);
+        if (res.fridge) state.fridge = res.fridge;
+        persistLocalSnapshot();
+        renderAll();
+      }
+      closeModal("cook-deduct-modal");
+      showCelebration(
+        "happyFed",
+        "投喂阿咩豹成功 +1！",
+        entries.length > 0
+          ? `做菜打卡 + 扣减 ${entries.length} 样冰箱库存并记账完成～`
+          : "热腾腾的一餐做好啦，今天也辛苦大厨～"
+      );
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      btn.disabled = false;
+    }
   });
 
   // Recipe detail modal events
@@ -2666,9 +3873,10 @@ function bindEvents() {
     }
 
     const srcCount = Array.isArray(parsed.sourcing?.items) ? parsed.sourcing.items.length : 0;
+    const frgCount = Array.isArray(parsed.fridge?.items) ? parsed.fridge.items.length : 0;
     const imgCount = parsed.images && typeof parsed.images === "object" ? Object.keys(parsed.images).length : 0;
     const confirmed = window.confirm(
-      `检测到备份包含 ${parsed.recipes.length} 道菜谱、${imgCount} 张照片、${srcCount} 条买菜好物。\n点击「确定」将合并导入（保留现有数据并补充/更新备份内容）。`
+      `检测到备份包含 ${parsed.recipes.length} 道菜谱、${imgCount} 张照片、${srcCount} 条买菜好物、${frgCount} 样冰箱食材。\n点击「确定」将合并导入（保留现有数据并补充/更新备份内容）。`
     );
     if (!confirmed) return;
 
@@ -2680,6 +3888,7 @@ function bindEvents() {
       if (res.index) state.index = res.index;
       if (res.wishlist) state.wishlist = res.wishlist;
       if (res.sourcing) state.sourcing = res.sourcing;
+      if (res.fridge) state.fridge = res.fridge;
       state.recipeCache.clear();
       persistLocalSnapshot();
       renderAll();
@@ -2700,10 +3909,11 @@ function bindEvents() {
       const res = await api.seedStarters();
       if (res.index) state.index = res.index;
       if (res.sourcing) state.sourcing = res.sourcing;
+      if (res.fridge) state.fridge = res.fridge;
       persistLocalSnapshot();
       renderAll();
       showToast(
-        res.addedCount > 0 ? `已放入 ${res.addedCount} 道示例菜与好物！` : "示例菜与好物已经在库里啦"
+        res.addedCount > 0 ? `已放入 ${res.addedCount} 道示例菜、好物与冰箱食材！` : "示例数据已经在库里啦"
       );
     } catch (err) {
       showToast(err.message);
@@ -2727,6 +3937,9 @@ function bindEvents() {
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
     const modalOrder = [
+      "cook-deduct-modal",
+      "fridge-consume-modal",
+      "fridge-editor-modal",
       "sourcing-editor-modal",
       "recipe-editor-modal",
       "settings-modal",
