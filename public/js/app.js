@@ -85,10 +85,12 @@ const state = {
   selectedTags: new Set(),
   tagLogic: "and",
   specialFilter: "all",
+  tagsWrapped: false,
   pantryGroupMode: "type",
   sourcingSearch: "",
   sourcingFilter: "all",
   sourcingViewMode: "card",
+  sourcingTagsWrapped: false,
   fridgeSubtab: "stock",
   fridgeSearch: "",
   fridgeFilter: "all",
@@ -3301,6 +3303,80 @@ async function handleLogout() {
   renderLockScreen();
 }
 
+function enableHorizontalDragScroll(el) {
+  if (!el || el.dataset.dragScrollReady === "1") return;
+  el.dataset.dragScrollReady = "1";
+
+  let isDown = false;
+  let moved = false;
+  let startX = 0;
+  let startScrollLeft = 0;
+  let suppressClickUntil = 0;
+
+  el.addEventListener("mousedown", (e) => {
+    if (e.button !== 0 || el.classList.contains("wrapped")) return;
+    isDown = true;
+    moved = false;
+    startX = e.clientX;
+    startScrollLeft = el.scrollLeft;
+  });
+
+  window.addEventListener("mousemove", (e) => {
+    if (!isDown) return;
+    const dx = e.clientX - startX;
+    if (!moved && Math.abs(dx) > 5) {
+      moved = true;
+      el.classList.add("is-dragging");
+    }
+    if (moved) {
+      e.preventDefault();
+      el.scrollLeft = startScrollLeft - dx;
+    }
+  });
+
+  const endDrag = () => {
+    if (!isDown) return;
+    isDown = false;
+    el.classList.remove("is-dragging");
+    if (moved) {
+      suppressClickUntil = Date.now() + 80;
+    }
+    moved = false;
+  };
+
+  window.addEventListener("mouseup", endDrag);
+  window.addEventListener("blur", endDrag);
+
+  el.addEventListener(
+    "click",
+    (e) => {
+      if (Date.now() < suppressClickUntil) {
+        e.preventDefault();
+        e.stopPropagation();
+        suppressClickUntil = 0;
+      }
+    },
+    true
+  );
+
+  el.addEventListener(
+    "wheel",
+    (e) => {
+      if (el.classList.contains("wrapped")) return;
+      if (el.scrollWidth <= el.clientWidth) return;
+      if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+      const canScrollRight =
+        e.deltaY > 0 && el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+      const canScrollLeft = e.deltaY < 0 && el.scrollLeft > 0;
+      if (canScrollRight || canScrollLeft) {
+        e.preventDefault();
+        el.scrollLeft += e.deltaY;
+      }
+    },
+    { passive: false }
+  );
+}
+
 function bindEvents() {
   document.getElementById("toggle-passcode-vis").addEventListener("click", () => {
     const input = document.getElementById("passcode-input");
@@ -3404,6 +3480,26 @@ function bindEvents() {
     setSpeechBubble(`阿咩豹今天推荐吃「${pick.title}」！`);
     showToast(`🎲 阿咩豹抽中了：${pick.title}`);
     openRecipeDetail(pick.id);
+  });
+
+  document.querySelectorAll(".filter-chips-scroll").forEach((el) => {
+    enableHorizontalDragScroll(el);
+  });
+
+  document.getElementById("toggle-tags-wrap-btn").addEventListener("click", (e) => {
+    state.tagsWrapped = !state.tagsWrapped;
+    document.getElementById("tag-filter-list")?.classList.toggle("wrapped", state.tagsWrapped);
+    e.currentTarget.classList.toggle("active", state.tagsWrapped);
+    e.currentTarget.textContent = state.tagsWrapped ? "▴ 收起一行" : "▾ 展开标签";
+  });
+
+  document.getElementById("sourcing-toggle-tags-wrap-btn").addEventListener("click", (e) => {
+    state.sourcingTagsWrapped = !state.sourcingTagsWrapped;
+    document
+      .getElementById("sourcing-filter-list")
+      ?.classList.toggle("wrapped", state.sourcingTagsWrapped);
+    e.currentTarget.classList.toggle("active", state.sourcingTagsWrapped);
+    e.currentTarget.textContent = state.sourcingTagsWrapped ? "▴ 收起一行" : "▾ 展开标签";
   });
 
   document.getElementById("tag-filter-list").addEventListener("click", (e) => {

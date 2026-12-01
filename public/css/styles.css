@@ -641,10 +641,44 @@ textarea {
   overflow-x: auto;
   padding: 2px 2px 6px;
   scrollbar-width: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .filter-chips-scroll::-webkit-scrollbar {
   display: none;
+}
+
+.filter-chips-scroll.wrapped {
+  flex-wrap: wrap;
+  overflow-x: visible;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .filter-chips-scroll:not(.wrapped) {
+    cursor: grab;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(143, 108, 74, 0.28) transparent;
+    padding-bottom: 8px;
+  }
+  .filter-chips-scroll.is-dragging,
+  .filter-chips-scroll.is-dragging .tag-chip {
+    cursor: grabbing;
+  }
+  .filter-chips-scroll:not(.wrapped)::-webkit-scrollbar {
+    display: block;
+    height: 5px;
+  }
+  .filter-chips-scroll:not(.wrapped)::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .filter-chips-scroll:not(.wrapped)::-webkit-scrollbar-thumb {
+    background: rgba(143, 108, 74, 0.24);
+    border-radius: 999px;
+  }
+  .filter-chips-scroll:not(.wrapped):hover::-webkit-scrollbar-thumb {
+    background: rgba(90, 148, 196, 0.45);
+  }
 }
 
 .tag-chip {
