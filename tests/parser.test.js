@@ -5,16 +5,21 @@ import {
   canonicalizeIngredientName as frontCanonicalize,
   computeFreshnessStatus,
   computeFridgeStats,
+  extractStepTimers,
   findFridgeMatchesForIngredient,
   findFridgeMatchesForRecipe,
   findSourcingForIngredient,
   getDefaultFreshDays as frontDefaultFreshDays,
+  groupSourcingByShop,
   inferFoodGroup as frontInferFoodGroup,
+  isIngredientMatch,
   mergePantryIngredients,
   parseBatchIngredients,
   parseBatchSteps,
+  parseFullRecipeText,
   parseNumericAmount,
-  parseWeightToGrams as frontParseWeightToGrams
+  parseWeightToGrams as frontParseWeightToGrams,
+  scaleIngredientAmount
 } from "../public/js/parser.js";
 import {
   buildPantryKey as backBuildPantryKey,
@@ -250,4 +255,114 @@ test("computeFridgeStats aggregates 7/30/365 day consumption, weight, and waste 
   const statsAll = computeFridgeStats(logs, 0, nowMs);
   assert.equal(statsAll.eatCount, 5);
   assert.equal(statsAll.eatGrams, 2450);
+  assert.equal(stats30.weightSaveRate, Math.round((950 / (950 + 150)) * 100));
+  assert.equal(stats30.filteredLogs.length, 4);
+
+  const statsWithArchive = computeFridgeStats(logs, 0, nowMs, {
+    eatCount: 10,
+    eatGrams: 5000,
+    discardCount: 0,
+    discardGrams: 0,
+    byGroup: { seafood: { count: 4, grams: 1200 } }
+  });
+  assert.equal(statsWithArchive.eatCount, 15);
+  assert.equal(statsWithArchive.eatGrams, 7450);
+});
+
+test("parseNumericAmount & scaleIngredientAmount support compound Chinese numbers and scaling", () => {
+  assert.deepEqual(parseNumericAmount("二十五个"), { value: 25, unit: "个" });
+  assert.deepEqual(parseNumericAmount("1斤半"), { value: 750, unit: "g" });
+  assert.deepEqual(parseNumericAmount("一个半"), { value: 1.5, unit: "个" });
+  assert.equal(frontParseWeightToGrams("二十五克"), 25);
+  assert.equal(frontParseWeightToGrams("一百g"), 100);
+
+  assert.equal(scaleIngredientAmount("600g", 1.5), "900g");
+  assert.equal(scaleIngredientAmount("2个", 0.5), "1个");
+  assert.equal(scaleIngredientAmount("半小勺", 2), "1小勺");
+  assert.equal(scaleIngredientAmount("2-3个", 2), "4-6个");
+  assert.equal(scaleIngredientAmount("适量", 2), "适量");
+  assert.equal(scaleIngredientAmount("", 1), "适量");
+});
+
+test("cross-form ingredient matching blocks false positives like tomato vs tomato paste", () => {
+  assert.equal(isIngredientMatch("番茄", "番茄酱"), false);
+  assert.equal(isIngredientMatch("番茄", "番茄膏"), false);
+  assert.equal(isIngredientMatch("玉米", "玉米淀粉"), false);
+  assert.equal(isIngredientMatch("玉米", "玉米粉"), false);
+  assert.equal(isIngredientMatch("花生", "花生油"), false);
+  assert.equal(isIngredientMatch("大蒜", "大蒜粉"), false);
+
+  assert.equal(isIngredientMatch("卤牛腱子", "牛腱子或牛腩"), true);
+  assert.equal(isIngredientMatch("红甜椒粉", "匈牙利红甜椒粉"), true);
+
+  const sourcingItems = [
+    { id: "s_tom", name: "番茄", category: "main", rating: "must" }
+  ];
+  assert.equal(
+    findSourcingForIngredient("番茄膏", sourcingItems, { preferredCategory: "seasoning" }),
+    null
+  );
+});
+
+test("extractStepTimers detects hours, minutes, seconds while ignoring false positives like 七分熟", () => {
+  assert.deepEqual(extractStepTimers("小火慢炖 1 小时后放入土豆再炖 30 分钟，焯水十秒"), [
+    { label: "1小时", seconds: 3600 },
+    { label: "30分钟", seconds: 1800 },
+    { label: "十秒", seconds: 10 }
+  ]);
+  assert.deepEqual(extractStepTimers("炖 1个半小时，再焖 1小时20分"), [
+    { label: "1个半小时", seconds: 5400 },
+    { label: "1小时20分", seconds: 4800 }
+  ]);
+  assert.deepEqual(extractStepTimers("烤 15-20 分钟"), [{ label: "15-20分钟", seconds: 1200 }]);
+  assert.deepEqual(extractStepTimers("牛排煎至七分熟，碗盛八分满，十分入味"), []);
+});
+
+test("parseFullRecipeText parses structured and unstructured pasted recipe text", () => {
+  const structured = parseFullRecipeText(`
+    菜名：黑椒牛柳
+    【主料】
+    牛里脊 300g，洋葱 半个，青椒 1个
+    【调料】
+    生抽 1勺，黑胡椒粉 1小勺，玉米淀粉 1勺
+    【做法】
+    1. 牛里脊切条抓匀淀粉腌制10分钟
+    2. 热锅大火爆炒出锅
+    【小贴士】
+    牛肉别炒太久会老
+  `);
+  assert.equal(structured.title, "黑椒牛柳");
+  assert.equal(structured.mainIngredients.length, 3);
+  assert.equal(structured.seasonings.length, 3);
+  assert.equal(structured.steps.length, 2);
+  assert.equal(structured.tips, "牛肉别炒太久会老");
+
+  const headerless = parseFullRecipeText(`
+    蒜蓉炒油麦菜
+    油麦菜 1把
+    大蒜 4瓣
+    食用油 1勺
+    1. 热锅下油爆香蒜末，放入油麦菜大火快炒1分钟出锅
+  `);
+  assert.equal(headerless.title, "蒜蓉炒油麦菜");
+  assert.deepEqual(headerless.mainIngredients, [{ name: "油麦菜", amount: "1把" }]);
+  assert.equal(headerless.seasonings.length, 2);
+  assert.equal(headerless.steps.length, 1);
+});
+
+test("groupSourcingByShop separates online shops for bundling and merges unified supermarkets", () => {
+  const items = [
+    { id: "1", name: "牛腱子", channel: "山姆会员店", shopOrBrand: "Member's Mark", rating: "must" },
+    { id: "2", name: "小青柠汁", channel: "山姆会员店", shopOrBrand: "MM 自营", rating: "good" },
+    { id: "3", name: "红甜椒粉", channel: "淘宝", shopOrBrand: "可达怡旗舰店", rating: "must" },
+    { id: "4", name: "迷迭香", channel: "淘宝", shopOrBrand: "可达怡旗舰店", rating: "good" },
+    { id: "5", name: "花胶", channel: "淘宝", shopOrBrand: "粤海干货铺", rating: "try" }
+  ];
+  const groups = groupSourcingByShop(items, "shop");
+  const sams = groups.find((g) => g.key === "山姆会员店");
+  const taobao1 = groups.find((g) => g.key === "淘宝 · 可达怡旗舰店");
+  const taobao2 = groups.find((g) => g.key === "淘宝 · 粤海干货铺");
+  assert.equal(sams.items.length, 2);
+  assert.equal(taobao1.items.length, 2);
+  assert.equal(taobao2.items.length, 1);
 });

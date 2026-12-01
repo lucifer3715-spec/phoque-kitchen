@@ -1,8 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { createLocalStore } from "../server/local-store.js";
 import { handleApiRequest } from "../server/router.js";
 
@@ -126,7 +129,7 @@ test("end-to-end kitchen API: recipes, pantry ghost cleanup, sourcing CRUD, gues
     assert.equal(cookRes.data.wishlist.checkedIngredients["main:牛腩"], undefined);
     assert.ok(cookRes.data.index.recipes[0].lastCookedAt);
 
-    // 5. Sourcing CRUD
+    // 5. Sourcing CRUD with custom tags
     const srcCreate = await callApi(store, env, "/api/sourcing", {
       method: "POST",
       token: familyToken,
@@ -137,10 +140,12 @@ test("end-to-end kitchen API: recipes, pantry ghost cleanup, sourcing CRUD, gues
         shopOrBrand: "MM 谷饲牛腩",
         priceNote: "99元/1.5kg",
         rating: "must",
+        tags: ["冷冻耐囤", "凑单顺手买"],
         note: "肥瘦刚好"
       }
     });
     assert.equal(srcCreate.status, 201);
+    assert.deepEqual(srcCreate.data.item.tags, ["冷冻耐囤", "凑单顺手买"]);
     const srcId = srcCreate.data.item.id;
     const srcUpdate = await callApi(store, env, `/api/sourcing/${srcId}`, {
       method: "PUT",
@@ -149,11 +154,13 @@ test("end-to-end kitchen API: recipes, pantry ghost cleanup, sourcing CRUD, gues
         name: "牛腩",
         category: "main",
         channel: "盒马",
-        rating: "good"
+        rating: "good",
+        tags: ["当日达"]
       }
     });
     assert.equal(srcUpdate.status, 200);
     assert.equal(srcUpdate.data.item.channel, "盒马");
+    assert.deepEqual(srcUpdate.data.item.tags, ["当日达"]);
 
     // 5b. Fridge inventory CRUD, partial consume, discard, undo, and batch deduct
     const frgCreate = await callApi(store, env, "/api/fridge/items", {
@@ -232,6 +239,21 @@ test("end-to-end kitchen API: recipes, pantry ghost cleanup, sourcing CRUD, gues
     assert.equal(frgBatch.status, 200);
     assert.equal(frgBatch.data.fridge.items[0].grams, 300);
 
+    // Test batch add to fridge
+    const frgBatchAdd = await callApi(store, env, "/api/fridge/items-batch", {
+      method: "POST",
+      token: familyToken,
+      body: {
+        items: [
+          { name: "土豆", zone: "pantry", grams: 500 },
+          { name: "胡萝卜", zone: "chiller", grams: 250 }
+        ]
+      }
+    });
+    assert.equal(frgBatchAdd.status, 201);
+    assert.equal(frgBatchAdd.data.addedCount, 2);
+    assert.equal(frgBatchAdd.data.fridge.items.length, 3);
+
     // 6. Guest login & strict read-only isolation
     const guestLogin = await callApi(store, env, "/api/auth/login", {
       method: "POST",
@@ -271,6 +293,7 @@ test("end-to-end kitchen API: recipes, pantry ghost cleanup, sourcing CRUD, gues
       ["POST", "/api/sourcing", { name: "盐" }],
       ["DELETE", `/api/sourcing/${srcId}`, null],
       ["POST", "/api/fridge/items", { name: "牛肉" }],
+      ["POST", "/api/fridge/items-batch", { items: [{ name: "牛肉" }] }],
       ["PUT", `/api/fridge/items/${frgBeefId}`, { name: "牛肉" }],
       ["DELETE", `/api/fridge/items/${frgBeefId}`, null],
       ["POST", "/api/fridge/consume", { id: frgBeefId, clearAll: true }],
@@ -306,12 +329,53 @@ test("end-to-end kitchen API: recipes, pantry ghost cleanup, sourcing CRUD, gues
     assert.equal(importRes.status, 200);
     assert.equal(importRes.data.importedRecipes, 1);
     assert.equal(importRes.data.importedImages, 1);
-    assert.equal(importRes.data.fridge.items.length, 1);
-    assert.equal(importRes.data.fridge.items[0].grams, 300);
+    assert.equal(importRes.data.sourcing.items[0].tags[0], "当日达");
+    assert.equal(importRes.data.fridge.items.length, 3);
+    assert.equal(importRes.data.fridge.items.find((x) => x.id === frgBeefId)?.grams, 300);
     assert.equal(importRes.data.fridge.logs.length, 3);
 
     const restoredImg = await restoreStore.readImage(createRes.data.recipe.imagePath);
     assert.equal(Buffer.from(restoredImg.bytes).toString("base64"), sampleImgBase64);
+
+    // 7b. Paginated export & partial chunk import & invalid base64 validation
+    const createSecond = await callApi(store, env, "/api/recipes", {
+      method: "POST",
+      token: familyToken,
+      body: { title: "第二道测试菜", mainIngredients: [{ name: "土豆", amount: "2个" }] }
+    });
+    assert.equal(createSecond.status, 201);
+
+    const page0 = await callApi(store, env, "/api/export?includeImages=1&offset=0&limit=1", {
+      token: familyToken
+    });
+    assert.equal(page0.status, 200);
+    assert.equal(page0.data.totalRecipes, 2);
+    assert.equal(page0.data.hasMore, true);
+    assert.equal(page0.data.recipes.length, 1);
+    assert.ok(page0.data.sourcing);
+
+    const page1 = await callApi(store, env, "/api/export?includeImages=1&offset=1&limit=1", {
+      token: familyToken
+    });
+    assert.equal(page1.status, 200);
+    assert.equal(page1.data.hasMore, false);
+    assert.equal(page1.data.recipes.length, 1);
+    assert.equal(page1.data.sourcing, undefined);
+
+    const partialImport = await callApi(restoreStore, env, "/api/import", {
+      method: "POST",
+      token: familyToken,
+      body: { backup: { recipes: page0.data.recipes }, strategy: "merge" }
+    });
+    assert.equal(partialImport.status, 200);
+    assert.equal(partialImport.data.sourcing.items.length, 1);
+
+    const badImgRes = await callApi(store, env, "/api/recipes", {
+      method: "POST",
+      token: familyToken,
+      body: { title: "坏图菜谱", imageBase64: "not-valid-base64!@#$" }
+    });
+    assert.equal(badImgRes.status, 400);
 
     // 8. Login rate limiting check (8 failures -> 9th returns 429)
     const rateIp = "198.51.100.88";
@@ -332,5 +396,85 @@ test("end-to-end kitchen API: recipes, pantry ghost cleanup, sourcing CRUD, gues
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
     await fs.rm(tmpRestoreDir, { recursive: true, force: true });
+  }
+});
+
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address();
+      srv.close(() => resolve(addr.port));
+    });
+    srv.on("error", reject);
+  });
+}
+
+test("dev-server blocks spoofed X-Forwarded-For / CF-Connecting-IP when TRUST_PROXY is disabled", async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "ameibao-devsrv-test-"));
+  const port = await getFreePort();
+  const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const child = spawn(process.execPath, ["dev-server.mjs"], {
+    cwd: projectRoot,
+    env: {
+      ...process.env,
+      HOST: "127.0.0.1",
+      PORT: String(port),
+      DATA_DIR: tmpDir,
+      KITCHEN_PASSWORD: "real-family-pass",
+      AUTH_SECRET: "test-dev-server-secret-123456",
+      TRUST_PROXY: "0"
+    },
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+
+  try {
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error("dev-server startup timeout")), 5000);
+      child.stdout.on("data", (chunk) => {
+        if (chunk.toString("utf-8").includes("服务已启动")) {
+          clearTimeout(timeout);
+          resolve();
+        }
+      });
+      child.on("error", (err) => {
+        clearTimeout(timeout);
+        reject(err);
+      });
+      child.on("exit", (code) => {
+        clearTimeout(timeout);
+        reject(new Error(`dev-server exited unexpectedly with code ${code}`));
+      });
+    });
+
+    const baseUrl = `http://127.0.0.1:${port}`;
+    for (let i = 0; i < 8; i += 1) {
+      const res = await fetch(`${baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Forwarded-For": `198.51.100.${i + 10}`,
+          "CF-Connecting-IP": `203.0.113.${i + 10}`
+        },
+        body: JSON.stringify({ passcode: "wrong-pass" })
+      });
+      assert.equal(res.status, 401);
+    }
+
+    // 9th attempt with yet another spoofed header must still get 429 from socket IP rate limiting
+    const blocked = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Forwarded-For": "192.0.2.99",
+        "CF-Connecting-IP": "192.0.2.100"
+      },
+      body: JSON.stringify({ passcode: "real-family-pass" })
+    });
+    assert.equal(blocked.status, 429);
+  } finally {
+    child.kill();
+    await new Promise((resolve) => child.once("exit", resolve));
+    await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });

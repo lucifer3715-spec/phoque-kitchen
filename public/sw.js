@@ -1,5 +1,6 @@
-const SHELL_CACHE = "ameibao-shell-v3";
+const SHELL_CACHE = "ameibao-shell-v4";
 const IMAGE_CACHE = "ameibao-images-v2";
+const MAX_CACHED_IMAGES = 160;
 
 const SHELL_ASSETS = [
   "/",
@@ -9,12 +10,32 @@ const SHELL_ASSETS = [
   "/css/styles.css",
   "/js/ameibao.js",
   "/js/api.js",
+  "/js/domain-shared.js",
   "/js/parser.js",
+  "/js/cooking-assistant.js",
   "/js/app.js",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
   "/icons/apple-touch-icon.png"
 ];
+
+function normalizeImageCacheKey(request) {
+  const url = new URL(request.url);
+  const pathParam = url.searchParams.get("path") || "";
+  return new Request(`${url.origin}/api/image?path=${encodeURIComponent(pathParam)}`);
+}
+
+async function trimImageCache(cache) {
+  try {
+    const keys = await cache.keys();
+    if (keys.length > MAX_CACHED_IMAGES) {
+      const excess = keys.slice(0, keys.length - MAX_CACHED_IMAGES);
+      await Promise.all(excess.map((k) => cache.delete(k)));
+    }
+  } catch {
+    // ignore trim error
+  }
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -53,15 +74,17 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Immutable versioned recipe images: cache-first
+  // Immutable versioned recipe images: cache-first (keyed solely by ?path=)
   if (url.pathname === "/api/image") {
+    const cacheKey = normalizeImageCacheKey(request);
     event.respondWith(
       caches.open(IMAGE_CACHE).then(async (cache) => {
-        const cached = await cache.match(request);
+        const cached = await cache.match(cacheKey);
         if (cached) return cached;
         const res = await fetch(request);
         if (res.ok && res.status === 200) {
-          cache.put(request, res.clone());
+          await cache.put(cacheKey, res.clone());
+          trimImageCache(cache);
         }
         return res;
       })

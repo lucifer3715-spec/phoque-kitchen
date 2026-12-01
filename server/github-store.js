@@ -1,6 +1,12 @@
 import { createKitchenStore } from "./store-shared.js";
 
 const GITHUB_API = "https://api.github.com";
+const bootstrapCache = new Map();
+
+function getCacheKey(env) {
+  const { owner, repo, branch } = parseRepo(env);
+  return `${owner}/${repo}@${branch}`;
+}
 
 function parseRepo(env) {
   const raw = String(env.GITHUB_REPO || "").trim();
@@ -122,6 +128,29 @@ async function fileExistsAtCommit(env, filePath, commitSha) {
   return res.ok;
 }
 
+async function readBlobFallbackByContentsDir(env, filePath, ref) {
+  const { owner, repo } = parseRepo(env);
+  const lastSlash = filePath.lastIndexOf("/");
+  const dirPath = lastSlash >= 0 ? filePath.slice(0, lastSlash) : "";
+  const fileName = lastSlash >= 0 ? filePath.slice(lastSlash + 1) : filePath;
+  const dirUrl = dirPath
+    ? `/repos/${owner}/${repo}/contents/${encodeRepoPath(dirPath)}?ref=${encodeURIComponent(ref)}`
+    : `/repos/${owner}/${repo}/contents?ref=${encodeURIComponent(ref)}`;
+  const listRes = await ghFetch(env, dirUrl);
+  if (!listRes.ok) return null;
+  const entries = await listRes.json().catch(() => null);
+  if (!Array.isArray(entries)) return null;
+  const match = entries.find((entry) => entry?.name === fileName && entry?.sha);
+  if (!match?.sha) return null;
+  const blobRes = await ghFetch(
+    env,
+    `/repos/${owner}/${repo}/git/blobs/${encodeURIComponent(match.sha)}`,
+    { raw: true }
+  );
+  if (!blobRes.ok) return null;
+  return blobRes;
+}
+
 async function readJsonByRef(env, filePath, ref) {
   const { owner, repo } = parseRepo(env);
   if (!ref) return null;
@@ -131,6 +160,13 @@ async function readJsonByRef(env, filePath, ref) {
     { raw: true }
   );
   if (res.status === 404 || res.status === 409) return null;
+  if (res.status === 403) {
+    const fallbackRes = await readBlobFallbackByContentsDir(env, filePath, ref);
+    if (fallbackRes) {
+      const text = await fallbackRes.text();
+      return JSON.parse(text);
+    }
+  }
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(`读取 ${filePath} 失败 (${res.status}): ${text}`);
@@ -243,6 +279,7 @@ async function commitAtomic(env, message, buildChangesFn) {
     );
 
     if (refRes.ok) {
+      bootstrapCache.delete(getCacheKey(env));
       return responseData;
     }
     const refErrText = await refRes.text().catch(() => "");
@@ -260,14 +297,29 @@ export function createGithubStore(env) {
     mode: "github",
 
     async readBootstrapRaw() {
-      const { branch } = parseRepo(env);
+      const head = await getHeadRef(env);
+      if (!head) {
+        return { rawIndex: null, rawWishlist: null, rawSourcing: null, rawFridge: null };
+      }
+      const cacheKey = getCacheKey(env);
+      const cached = bootstrapCache.get(cacheKey);
+      if (cached && cached.commitSha === head.commitSha) {
+        return structuredClone(cached.data);
+      }
+
       const [rawIndex, rawWishlist, rawSourcing, rawFridge] = await Promise.all([
-        readJsonByRef(env, "data/index.json", branch),
-        readJsonByRef(env, "data/wishlist.json", branch),
-        readJsonByRef(env, "data/sourcing.json", branch),
-        readJsonByRef(env, "data/fridge.json", branch)
+        readJsonByRef(env, "data/index.json", head.commitSha),
+        readJsonByRef(env, "data/wishlist.json", head.commitSha),
+        readJsonByRef(env, "data/sourcing.json", head.commitSha),
+        readJsonByRef(env, "data/fridge.json", head.commitSha)
       ]);
-      return { rawIndex, rawWishlist, rawSourcing, rawFridge };
+      const data = { rawIndex, rawWishlist, rawSourcing, rawFridge };
+      bootstrapCache.set(cacheKey, {
+        commitSha: head.commitSha,
+        data: structuredClone(data),
+        checkedAt: Date.now()
+      });
+      return data;
     },
 
     async readRecipeRaw(id) {
@@ -277,12 +329,16 @@ export function createGithubStore(env) {
 
     async readImage(imagePath) {
       const { owner, repo, branch } = parseRepo(env);
-      const res = await ghFetch(
+      let res = await ghFetch(
         env,
         `/repos/${owner}/${repo}/contents/${encodeRepoPath(imagePath)}?ref=${encodeURIComponent(branch)}`,
         { raw: true }
       );
       if (res.status === 404) return null;
+      if (res.status === 403) {
+        const fallbackRes = await readBlobFallbackByContentsDir(env, imagePath, branch);
+        if (fallbackRes) res = fallbackRes;
+      }
       if (!res.ok) {
         throw new Error(`读取图片失败 (${res.status})`);
       }

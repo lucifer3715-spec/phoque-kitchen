@@ -269,15 +269,41 @@
 
           <!-- 自动合并后的主料 & 调料清单 -->
           <div class="wishlist-section">
-            <div class="subsection-header">
+            <div class="subsection-header pantry-toolbar-header">
               <h3 class="subsection-title">🧺 备料采买汇总</h3>
-              <button
-                type="button"
-                id="clear-checked-pantry-btn"
-                class="mini-link-btn hidden"
-              >
-                清空已备好
-              </button>
+              <div class="pantry-header-actions">
+                <button
+                  type="button"
+                  id="pantry-group-mode-btn"
+                  class="mini-pill-btn"
+                  title="切换按主辅料或按常买渠道聚合"
+                >
+                  📍 按渠道看
+                </button>
+                <button
+                  type="button"
+                  id="copy-pantry-list-btn"
+                  class="mini-pill-btn hidden"
+                  title="生成文本发微信买菜"
+                >
+                  📋 复制清单
+                </button>
+                <button
+                  type="button"
+                  id="pantry-batch-fridge-btn"
+                  class="mini-pill-btn hidden"
+                  title="把已勾选的主料一键存入冰箱"
+                >
+                  🧊 入冰箱
+                </button>
+                <button
+                  type="button"
+                  id="clear-checked-pantry-btn"
+                  class="mini-link-btn hidden"
+                >
+                  清空已备好
+                </button>
+              </div>
             </div>
             <div id="pantry-merged-list" class="pantry-merged-list"></div>
 
@@ -343,6 +369,13 @@
               >
                 重置筛选
               </button>
+            </div>
+            <div class="filter-right-meta">
+              <div class="sourcing-view-tabs" role="tablist" aria-label="好物视图切换">
+                <button type="button" class="mini-pill-btn active" data-src-view="card" role="tab" aria-selected="true">🃏 卡片</button>
+                <button type="button" class="mini-pill-btn" data-src-view="shop" role="tab" aria-selected="false">🏪 按店凑单</button>
+                <button type="button" class="mini-pill-btn" data-src-view="channel" role="tab" aria-selected="false">📍 按渠道</button>
+              </div>
             </div>
           </div>
         </div>
@@ -442,6 +475,9 @@
               <span id="fridge-logs-count-label" class="muted-text"></span>
             </div>
             <div id="fridge-logs-list" class="fridge-logs-list"></div>
+            <div id="fridge-logs-more-wrap" class="hidden" style="text-align: center; margin-top: 10px;">
+              <button type="button" id="fridge-logs-more-btn" class="btn btn-ice btn-sm">展开更多历史流水</button>
+            </div>
           </div>
         </div>
       </section>
@@ -505,7 +541,7 @@
   </div>
 
   <!-- 菜谱详情弹窗 -->
-  <div id="recipe-detail-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+  <div id="recipe-detail-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="detail-modal-title">
     <div class="modal-sheet detail-sheet">
       <button type="button" class="modal-close-btn" data-close-modal="recipe-detail-modal" aria-label="关闭">
         ✕
@@ -515,7 +551,7 @@
   </div>
 
   <!-- 记菜 / 编辑菜谱弹窗 -->
-  <div id="recipe-editor-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+  <div id="recipe-editor-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="editor-modal-title">
     <div class="modal-sheet editor-sheet">
       <div class="modal-header-bar">
         <h2 id="editor-modal-title">🍳 记一道拿手菜</h2>
@@ -525,6 +561,26 @@
       </div>
 
       <form id="recipe-editor-form" class="editor-form">
+        <!-- 整段粘贴智能拆菜 -->
+        <div class="smart-paste-card">
+          <div class="field-label-row">
+            <span class="field-label">🪄 整段粘贴智能拆菜</span>
+            <button type="button" id="toggle-smart-recipe-paste" class="mini-pill-btn">展开粘贴</button>
+          </div>
+          <div id="smart-recipe-paste-box" class="batch-paste-box hidden" style="margin-top:8px;">
+            <textarea
+              id="smart-recipe-paste-textarea"
+              rows="5"
+              placeholder="把备忘录、小红书或微信里的完整菜谱直接贴到这里（含菜名、主料、调料、步骤或小贴士），阿咩豹一键拆解填表～"
+            ></textarea>
+            <div class="batch-actions">
+              <button type="button" id="apply-smart-recipe-paste" class="btn btn-ice btn-sm">
+                ✨ 智能识别并填表
+              </button>
+            </div>
+          </div>
+        </div>
+
         <!-- 成品图上传与压缩预览 -->
         <div class="photo-upload-card">
           <input
@@ -536,7 +592,7 @@
           <div id="photo-preview-area" class="photo-preview-area">
             <div class="photo-placeholder-inner">
               <span class="photo-icon">📷</span>
-              <span>点击从相册选成品图（自动压缩，不怕占空间）</span>
+              <span>点击选图、拖拽照片到这里，或按 Ctrl+V 直接粘贴截图（自动压缩）</span>
             </div>
           </div>
           <div class="photo-actions-row">
@@ -690,7 +746,7 @@
   </div>
 
   <!-- 买菜好物渠道编辑弹窗 -->
-  <div id="sourcing-editor-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+  <div id="sourcing-editor-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sourcing-editor-title">
     <div class="modal-sheet editor-sheet">
       <div class="modal-header-bar">
         <h2 id="sourcing-editor-title">🛒 记录买菜好物渠道</h2>
@@ -771,6 +827,22 @@
         </div>
 
         <div class="field-group">
+          <label class="field-label">🏷️ 好物标签（可多选或自定义，方便分类与凑单）</label>
+          <div id="sourcing-tags-picker" class="editor-tags-picker"></div>
+          <div class="inline-add-tag">
+            <input
+              id="sourcing-new-tag-input"
+              type="text"
+              maxlength="20"
+              placeholder="输入自定义标签，如：凑单顺手买、免邮必带、火锅搭子"
+            />
+            <button type="button" id="sourcing-add-tag-btn" class="btn btn-ice btn-sm">
+              添加标签
+            </button>
+          </div>
+        </div>
+
+        <div class="field-group">
           <label class="field-label" for="sourcing-link">商品链接 / 口令 / 货号（选填）</label>
           <input
             id="sourcing-link"
@@ -800,7 +872,7 @@
   </div>
 
   <!-- 冰箱食材入库 / 编辑弹窗 -->
-  <div id="fridge-editor-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+  <div id="fridge-editor-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="fridge-editor-title">
     <div class="modal-sheet editor-sheet">
       <div class="modal-header-bar">
         <h2 id="fridge-editor-title">🧊 放入冰箱食材</h2>
@@ -919,7 +991,7 @@
   </div>
 
   <!-- 冰箱食材部分吃掉 / 丢弃弹窗 -->
-  <div id="fridge-consume-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+  <div id="fridge-consume-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="fridge-consume-title">
     <div class="modal-sheet editor-sheet" style="max-width: 500px;">
       <div class="modal-header-bar">
         <h2 id="fridge-consume-title">✂️ 记录出库用量</h2>
@@ -972,7 +1044,7 @@
   </div>
 
   <!-- 做完菜顺手扣减冰箱库存弹窗 -->
-  <div id="cook-deduct-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+  <div id="cook-deduct-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cook-deduct-title">
     <div class="modal-sheet editor-sheet" style="max-width: 540px;">
       <div class="modal-header-bar">
         <h2 id="cook-deduct-title">🧊 顺便扣减冰箱里的库存吗？</h2>
@@ -998,11 +1070,84 @@
     </div>
   </div>
 
+  <!-- 已买主料批量入冰箱弹窗 -->
+  <div id="pantry-to-fridge-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pantry-to-fridge-title">
+    <div class="modal-sheet editor-sheet" style="max-width: 560px;">
+      <div class="modal-header-bar">
+        <h2 id="pantry-to-fridge-title">🧊 已买主料一键入冰箱</h2>
+        <button type="button" class="modal-close-btn static-close" data-close-modal="pantry-to-fridge-modal" aria-label="关闭">
+          ✕
+        </button>
+      </div>
+
+      <form id="pantry-to-fridge-form" class="editor-form">
+        <p class="muted-text" style="font-size:13.5px;">
+          阿咩豹已按食材名称自动推算温区与克数，核对后即可一键存入冰箱库存：
+        </p>
+        <div id="pantry-to-fridge-list" class="cook-deduct-list"></div>
+        <label class="checkbox-inline">
+          <input id="pantry-to-fridge-clear-checked" type="checkbox" checked />
+          <span>入库后同时清空这些主料的“已备好”勾选</span>
+        </label>
+        <div class="editor-footer-actions">
+          <button type="button" class="btn btn-ghost" data-close-modal="pantry-to-fridge-modal">
+            取消
+          </button>
+          <button type="submit" id="pantry-to-fridge-confirm-btn" class="btn btn-primary">
+            确认一键存入冰箱
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 备份导入确认弹窗 -->
+  <div id="import-backup-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="import-backup-title">
+    <div class="modal-sheet editor-sheet" style="max-width: 500px;">
+      <div class="modal-header-bar">
+        <h2 id="import-backup-title">📥 导入恢复备份</h2>
+        <button type="button" class="modal-close-btn static-close" data-close-modal="import-backup-modal" aria-label="关闭">
+          ✕
+        </button>
+      </div>
+
+      <form id="import-backup-form" class="editor-form">
+        <div id="import-backup-summary" class="tips-callout" style="margin-top:0;"></div>
+        <div class="field-group">
+          <label class="field-label">选择导入方式</label>
+          <label class="import-strategy-option">
+            <input type="radio" name="import-strategy" value="merge" checked />
+            <div>
+              <strong>📥 合并补充（推荐）</strong>
+              <p class="muted-text">保留当前已有菜谱、好物与冰箱记录，补充或更新备份中的同 ID 内容</p>
+            </div>
+          </label>
+          <label class="import-strategy-option danger">
+            <input type="radio" name="import-strategy" value="replace" />
+            <div>
+              <strong>♻️ 全量覆盖恢复</strong>
+              <p class="muted-text">先清空当前菜谱/好物/冰箱数据，完全还原为该备份文件的状态</p>
+            </div>
+          </label>
+        </div>
+        <p id="import-backup-progress" class="muted-text hidden"></p>
+        <div class="editor-footer-actions">
+          <button type="button" class="btn btn-ghost" data-close-modal="import-backup-modal">
+            取消
+          </button>
+          <button type="submit" id="confirm-import-backup-btn" class="btn btn-primary">
+            确认开始导入
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- 设置与标签管理弹窗 -->
-  <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+  <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
     <div class="modal-sheet settings-sheet">
       <div class="modal-header-bar">
-        <h2>🍳 阿咩豹的小厨房设置</h2>
+        <h2 id="settings-modal-title">🍳 阿咩豹的小厨房设置</h2>
         <button type="button" class="modal-close-btn static-close" data-close-modal="settings-modal" aria-label="关闭">
           ✕
         </button>
@@ -1013,7 +1158,7 @@
           <div class="settings-row">
             <div>
               <strong>👨‍🍳 主厨编辑模式</strong>
-              <p class="muted-text">开启后可以新增、修改或删除菜谱与好物渠道；平时关掉更防误触</p>
+              <p class="muted-text">开启后可以新增、修改、删除菜谱，以及编辑/删除好物渠道；平时关掉更防误触</p>
             </div>
             <button type="button" id="settings-chef-toggle" class="btn btn-ice btn-sm">切换</button>
           </div>
@@ -1068,6 +1213,9 @@
       <p id="celebration-sub" class="celebration-sub">阿咩豹开心得翻肚皮打滚啦～</p>
     </div>
   </div>
+
+  <!-- 悬浮多锅做菜倒计时条 -->
+  <div id="cooking-timers-bar" class="cooking-timers-bar hidden" role="region" aria-label="做菜倒计时"></div>
 
   <!-- 轻提示 Toast -->
   <div id="toast-stack" class="toast-stack" aria-live="polite"></div>

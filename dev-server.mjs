@@ -116,6 +116,7 @@ async function serveStatic(reqPath, res) {
 const env = await loadDevVars();
 const listenHost = env.HOST || "127.0.0.1";
 const listenPort = Number(env.PORT || PORT);
+const trustProxy = env.TRUST_PROXY === "1" || env.TRUST_PROXY === "true";
 const dataDir = env.DATA_DIR ? path.resolve(__dirname, env.DATA_DIR) : LOCAL_DB_DIR;
 const hasGithub = Boolean(env.GITHUB_TOKEN && env.GITHUB_REPO);
 let usedDefaultPassword = false;
@@ -149,7 +150,11 @@ const server = http.createServer(async (req, res) => {
           headers.set(k, Array.isArray(v) ? v.join(", ") : v);
         }
       }
-      if (!headers.has("x-forwarded-for") && req.socket?.remoteAddress) {
+      if (!trustProxy) {
+        headers.delete("cf-connecting-ip");
+        headers.delete("x-forwarded-for");
+        headers.set("x-forwarded-for", req.socket?.remoteAddress || "local");
+      } else if (!headers.has("x-forwarded-for") && req.socket?.remoteAddress) {
         headers.set("x-forwarded-for", req.socket.remoteAddress);
       }
       const webRequest = new Request(fullUrl, {

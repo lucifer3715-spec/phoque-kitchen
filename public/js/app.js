@@ -9,22 +9,55 @@ import {
 import { getAmeibaoSvg, nextAmeibaoQuote, renderAmeibao } from "./ameibao.js";
 import {
   FOOD_GROUPS,
+  canonicalizeIngredientName,
   computeFreshnessStatus,
   computeFridgeStats,
+  extractStepTimers,
   findFridgeMatchesForIngredient,
   findFridgeMatchesForRecipe,
   findSourcingForIngredient,
   formatWeightGrams,
   getDefaultFreshDays,
+  getSourcingShopKey,
+  groupSourcingByShop,
   inferFoodGroup,
   mergePantryIngredients,
   parseBatchIngredients,
   parseBatchSteps,
-  parseWeightToGrams
+  parseFullRecipeText,
+  parseWeightToGrams,
+  scaleIngredientAmount
 } from "./parser.js";
+import {
+  clearDoneSteps,
+  createCookingTimerManager,
+  createWakeLockController,
+  getDoneSteps,
+  toggleDoneStep
+} from "./cooking-assistant.js";
 
 const CHEF_PREF_STORAGE = "ameibao_chef_pref_v1";
 const SILENT_SYNC_INTERVAL_MS = 30 * 1000;
+const PRESET_SOURCING_TAGS = [
+  "凑单顺手买",
+  "免邮必带",
+  "冷冻耐囤",
+  "火锅烤肉",
+  "快手早餐",
+  "减脂低卡",
+  "空气炸锅"
+];
+const MODAL_STACK_ORDER = [
+  "import-backup-modal",
+  "pantry-to-fridge-modal",
+  "cook-deduct-modal",
+  "fridge-consume-modal",
+  "fridge-editor-modal",
+  "sourcing-editor-modal",
+  "recipe-editor-modal",
+  "settings-modal",
+  "recipe-detail-modal"
+];
 
 const state = {
   authenticated: false,
@@ -52,21 +85,22 @@ const state = {
   selectedTags: new Set(),
   tagLogic: "and",
   specialFilter: "all",
+  pantryGroupMode: "type",
   sourcingSearch: "",
   sourcingFilter: "all",
+  sourcingViewMode: "card",
   fridgeSubtab: "stock",
   fridgeSearch: "",
   fridgeFilter: "all",
   fridgeStatsDays: 30,
+  fridgeLogsExpanded: false,
   editingNoteRecipeId: null,
-  detailStepDone: new Set(),
+  detailScale: 1,
   currentDetailId: null,
   lastSyncAt: 0,
-  wakeLock: {
-    wanted: false,
-    active: false,
-    sentinel: null
-  },
+  pendingBackupImport: null,
+  pantryToFridgeCandidates: [],
+  dirtyViews: new Set(["recipes", "wishlist", "sourcing", "fridge"]),
   editor: {
     id: null,
     dirty: false,
@@ -83,7 +117,8 @@ const state = {
     id: null,
     dirty: false,
     category: "main",
-    rating: "must"
+    rating: "must",
+    tags: new Set()
   },
   fridgeEditor: {
     id: null,
@@ -109,6 +144,25 @@ let celebrationTimer = null;
 let searchDebounceTimer = null;
 let sourcingSearchDebounceTimer = null;
 let fridgeSearchDebounceTimer = null;
+let pendingPantryUpdates = {};
+let pantryFlushTimer = null;
+let pantryFlushing = false;
+let handlingPopState = false;
+
+const wakeLockCtrl = createWakeLockController({
+  onStatusChange: () => updateWakeLockButtonUi(),
+  onUnsupported: () => showToast("当前浏览器不支持屏幕常亮控制")
+});
+
+const cookingTimers = createCookingTimerManager({
+  barEl: document.getElementById("cooking-timers-bar"),
+  onJumpRecipe: (rid) => {
+    if (rid) openRecipeDetail(rid);
+  },
+  onTimerComplete: (t) => {
+    showToast(`⏰「${t.recipeTitle || "倒计时"}」的 ${t.label} 到点啦！`);
+  }
+});
 
 function toLocalDateStr(dateInput = new Date()) {
   const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
@@ -213,11 +267,23 @@ function syncBodyModalLock() {
   document.body.classList.toggle("modal-open", anyOpen);
 }
 
-function openModal(id) {
+function openModal(id, { skipHistory = false } = {}) {
   const modal = document.getElementById(id);
   if (modal) {
+    const wasHidden = modal.classList.contains("hidden");
     modal.classList.remove("hidden");
     syncBodyModalLock();
+    if (wasHidden && !skipHistory && !handlingPopState) {
+      const nextUrl =
+        id === "recipe-detail-modal" && state.currentDetailId
+          ? `#recipe/${encodeURIComponent(state.currentDetailId)}`
+          : window.location.href;
+      try {
+        history.pushState({ ameibaoModal: id, recipeId: state.currentDetailId || null }, "", nextUrl);
+      } catch {
+        // ignore history error
+      }
+    }
   }
 }
 
@@ -227,7 +293,18 @@ function closeModal(id) {
     modal.classList.add("hidden");
     if (id === "recipe-detail-modal") {
       state.currentDetailId = null;
-      releaseWakeLock();
+      wakeLockCtrl.release();
+      if (!handlingPopState && window.location.hash.startsWith("#recipe/")) {
+        try {
+          history.replaceState(
+            null,
+            "",
+            `${window.location.pathname}${window.location.search}`
+          );
+        } catch {
+          // ignore history error
+        }
+      }
     }
     syncBodyModalLock();
   }
@@ -256,48 +333,11 @@ function attemptCloseModal(id) {
   return true;
 }
 
-async function acquireWakeLock() {
-  if (!("wakeLock" in navigator)) {
-    showToast("当前浏览器不支持屏幕常亮控制");
-    return false;
-  }
-  try {
-    if (state.wakeLock.sentinel) {
-      await state.wakeLock.sentinel.release().catch(() => {});
-    }
-    const sentinel = await navigator.wakeLock.request("screen");
-    state.wakeLock.sentinel = sentinel;
-    state.wakeLock.active = true;
-    sentinel.addEventListener("release", () => {
-      state.wakeLock.active = false;
-      state.wakeLock.sentinel = null;
-      updateWakeLockButtonUi();
-    });
-    updateWakeLockButtonUi();
-    return true;
-  } catch {
-    state.wakeLock.active = false;
-    updateWakeLockButtonUi();
-    return false;
-  }
-}
-
-async function releaseWakeLock() {
-  state.wakeLock.wanted = false;
-  state.wakeLock.active = false;
-  if (state.wakeLock.sentinel) {
-    const s = state.wakeLock.sentinel;
-    state.wakeLock.sentinel = null;
-    await s.release().catch(() => {});
-  }
-  updateWakeLockButtonUi();
-}
-
 function updateWakeLockButtonUi() {
   const btn = document.getElementById("detail-wakelock-btn");
   if (!btn) return;
-  btn.classList.toggle("active", state.wakeLock.active);
-  btn.textContent = state.wakeLock.active ? "🔆 屏幕常亮中" : "💡 做菜常亮";
+  btn.classList.toggle("active", wakeLockCtrl.state.active);
+  btn.textContent = wakeLockCtrl.state.active ? "🔆 屏幕常亮中" : "💡 做菜常亮";
 }
 
 function registerServiceWorker() {
@@ -309,7 +349,8 @@ function registerServiceWorker() {
 }
 
 function renderLockScreen() {
-  releaseWakeLock();
+  wakeLockCtrl.release();
+  cookingTimers.clearAll();
   const headerSeal = document.getElementById("header-ameibao");
   if (headerSeal) headerSeal.innerHTML = "";
   document.getElementById("lock-screen").classList.remove("hidden");
@@ -430,8 +471,19 @@ function getTagMeta(tagName) {
   );
 }
 
+function queryMatchesIngredientText(text, q, qCanon) {
+  const raw = String(text || "").toLowerCase();
+  if (!raw) return false;
+  if (raw.includes(q)) return true;
+  if (qCanon && qCanon !== q && raw.includes(qCanon)) return true;
+  const canon = canonicalizeIngredientName(raw);
+  if (canon && (canon.includes(q) || (qCanon && canon.includes(qCanon)))) return true;
+  return false;
+}
+
 function getFilteredRecipes() {
   const q = state.search.trim().toLowerCase();
+  const qCanon = q ? canonicalizeIngredientName(q) : "";
   const selected = Array.from(state.selectedTags);
 
   let list = state.index.recipes.filter((rec) => {
@@ -453,10 +505,14 @@ function getFilteredRecipes() {
       }
     }
     if (q) {
-      const titleHit = (rec.title || "").toLowerCase().includes(q);
+      const titleHit = queryMatchesIngredientText(rec.title, q, qCanon);
       const tagHit = (rec.tags || []).some((t) => t.toLowerCase().includes(q));
-      const mainHit = (rec.mainIngredients || []).some((m) => m.toLowerCase().includes(q));
-      const seaHit = (rec.seasonings || []).some((s) => s.toLowerCase().includes(q));
+      const mainHit = (rec.mainIngredients || []).some((m) =>
+        queryMatchesIngredientText(m, q, qCanon)
+      );
+      const seaHit = (rec.seasonings || []).some((s) =>
+        queryMatchesIngredientText(s, q, qCanon)
+      );
       const noteHit = (rec.notePreview || "").toLowerCase().includes(q);
       if (!titleHit && !tagHit && !mainHit && !seaHit && !noteHit) return false;
     }
@@ -479,10 +535,15 @@ function getFilteredRecipes() {
 function findQueryIngredientMatch(rec, query) {
   const q = query.trim().toLowerCase();
   if (!q) return "";
-  if ((rec.title || "").toLowerCase().includes(q)) return "";
-  const mainMatch = (rec.mainIngredients || []).find((m) => m.toLowerCase().includes(q));
+  const qCanon = canonicalizeIngredientName(q);
+  if (queryMatchesIngredientText(rec.title, q, qCanon)) return "";
+  const mainMatch = (rec.mainIngredients || []).find((m) =>
+    queryMatchesIngredientText(m, q, qCanon)
+  );
   if (mainMatch) return `主料含：${mainMatch}`;
-  const seaMatch = (rec.seasonings || []).find((s) => s.toLowerCase().includes(q));
+  const seaMatch = (rec.seasonings || []).find((s) =>
+    queryMatchesIngredientText(s, q, qCanon)
+  );
   if (seaMatch) return `调料含：${seaMatch}`;
   return "";
 }
@@ -723,6 +784,63 @@ async function ensureWishlistRecipesLoaded() {
   renderWishlistPane();
 }
 
+async function flushPendingPantryUpdates() {
+  clearTimeout(pantryFlushTimer);
+  pantryFlushTimer = null;
+  if (pantryFlushing) return;
+  const entries = Object.entries(pendingPantryUpdates);
+  if (entries.length === 0) return;
+
+  const batch = { ...pendingPantryUpdates };
+  pendingPantryUpdates = {};
+  pantryFlushing = true;
+  try {
+    const res = await api.checkPantry({ updates: batch });
+    if (res?.wishlist) {
+      state.wishlist = res.wishlist;
+      if (!state.wishlist.checkedIngredients) {
+        state.wishlist.checkedIngredients = {};
+      }
+      for (const [k, v] of Object.entries(pendingPantryUpdates)) {
+        if (v) state.wishlist.checkedIngredients[k] = true;
+        else delete state.wishlist.checkedIngredients[k];
+      }
+      persistLocalSnapshot();
+      renderWishlistPane();
+    }
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    pantryFlushing = false;
+    if (Object.keys(pendingPantryUpdates).length > 0) {
+      pantryFlushTimer = setTimeout(flushPendingPantryUpdates, 80);
+    }
+  }
+}
+
+function queuePantryUpdate(key, checked) {
+  if (!state.wishlist.checkedIngredients) {
+    state.wishlist.checkedIngredients = {};
+  }
+  if (checked) state.wishlist.checkedIngredients[key] = true;
+  else delete state.wishlist.checkedIngredients[key];
+  pendingPantryUpdates[key] = Boolean(checked);
+  persistLocalSnapshot();
+  renderWishlistPane();
+
+  clearTimeout(pantryFlushTimer);
+  pantryFlushTimer = setTimeout(flushPendingPantryUpdates, 350);
+}
+
+function buildSourcingShopCounts(sourcingItems) {
+  const counts = new Map();
+  for (const s of sourcingItems || []) {
+    const key = getSourcingShopKey(s, "shop");
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  return counts;
+}
+
 function renderWishlistPane() {
   if (state.role !== "family") return;
 
@@ -747,6 +865,7 @@ function renderWishlistPane() {
       </div>
     `;
   } else {
+    const quickWishNotes = ["今晚吃", "明天做", "周末大餐", "带饭便当", "少油少辣"];
     dishesEl.innerHTML = items
       .map((item) => {
         const thumb = item.imagePath
@@ -765,6 +884,16 @@ function renderWishlistPane() {
               <button type="button" class="mini-pill-btn active" data-save-note="${escapeHtml(
                 item.recipeId
               )}">存</button>
+            </div>
+            <div class="quick-wish-notes">
+              ${quickWishNotes
+                .map(
+                  (qn) =>
+                    `<button type="button" class="mini-pill-btn" data-quick-wish-note="${escapeHtml(
+                      item.recipeId
+                    )}" data-note-val="${escapeHtml(qn)}">${escapeHtml(qn)}</button>`
+                )
+                .join("")}
             </div>
           `
           : `
@@ -806,15 +935,32 @@ function renderWishlistPane() {
   const pantryEl = document.getElementById("pantry-merged-list");
   const hasAnyChecked =
     Object.keys(checkedMap).length > 0 || customItems.some((c) => c.checked);
+  const hasCheckedMain = merged.mainGroups.some((g) => Boolean(checkedMap[g.key]));
+  const hasAnyPantry =
+    merged.mainGroups.length > 0 ||
+    merged.seasoningGroups.length > 0 ||
+    customItems.length > 0;
+
   document
     .getElementById("clear-checked-pantry-btn")
-    .classList.toggle("hidden", !hasAnyChecked);
+    ?.classList.toggle("hidden", !hasAnyChecked);
+  document
+    .getElementById("pantry-batch-fridge-btn")
+    ?.classList.toggle("hidden", !hasCheckedMain);
+  document
+    .getElementById("copy-pantry-list-btn")
+    ?.classList.toggle("hidden", !hasAnyPantry);
+  const modeBtn = document.getElementById("pantry-group-mode-btn");
+  if (modeBtn) {
+    const hasRecipes =
+      merged.mainGroups.length > 0 || merged.seasoningGroups.length > 0;
+    modeBtn.classList.toggle("hidden", !hasRecipes);
+    modeBtn.classList.toggle("active", state.pantryGroupMode === "channel");
+    modeBtn.textContent =
+      state.pantryGroupMode === "channel" ? "🧺 按主辅料" : "📍 按渠道看";
+  }
 
-  if (
-    merged.mainGroups.length === 0 &&
-    merged.seasoningGroups.length === 0 &&
-    customItems.length === 0
-  ) {
+  if (!hasAnyPantry) {
     pantryEl.innerHTML =
       items.length > 0 && merged.missingRecipeIds.length > 0
         ? '<p class="muted-text">阿咩豹正在把材料抄到小本本上…</p>'
@@ -823,59 +969,80 @@ function renderWishlistPane() {
   }
 
   const sourcingItems = state.sourcing?.items || [];
+  const shopCounts = buildSourcingShopCounts(sourcingItems);
   const fridgeItems = state.fridge?.items || [];
   const zoneLabelMap = { freezer: "❄️ 冷冻", chiller: "🧊 冷藏", pantry: "🧺 常温" };
+
+  const renderPantryRows = (groups, defaultIsMain) =>
+    groups
+      .map((g) => {
+        const isMainGroup = g._kind ? g._kind === "main" : defaultIsMain;
+        const checked = Boolean(checkedMap[g.key]);
+        const srcMatch =
+          g._srcMatch !== undefined
+            ? g._srcMatch
+            : findSourcingForIngredient(g.name, sourcingItems, {
+                preferredCategory: isMainGroup ? "main" : "seasoning"
+              });
+        const srcText =
+          srcMatch && (srcMatch.channel || srcMatch.shopOrBrand)
+            ? [srcMatch.channel, srcMatch.shopOrBrand].filter(Boolean).join(" · ")
+            : "";
+        const shopKey = srcMatch ? getSourcingShopKey(srcMatch, "shop") : "";
+        const extraBundleCount = shopKey ? Math.max(0, (shopCounts.get(shopKey) || 0) - 1) : 0;
+        const bundleBtn =
+          extraBundleCount >= 1
+            ? `<button type="button" class="pantry-bundle-link" data-jump-sourcing-shop="${escapeHtml(
+                shopKey
+              )}">🤝 同店还有 ${extraBundleCount} 样可凑单</button>`
+            : "";
+
+        const fridgeMatches = findFridgeMatchesForIngredient(g.name, fridgeItems);
+        const topFridge = fridgeMatches[0] || null;
+        const fridgeText = topFridge
+          ? `🧊 冰箱现有：${zoneLabelMap[topFridge.zone] || ""} ${topFridge.name}${
+              topFridge.grams ? ` ${formatWeightGrams(topFridge.grams)}` : ""
+            }`
+          : "";
+        return `
+          <div class="pantry-item-row ${checked ? "checked" : ""}" data-toggle-pantry="${escapeHtml(
+            g.key
+          )}">
+            <span class="pantry-checkbox">${checked ? "✓" : ""}</span>
+            <div class="pantry-item-text">
+              <div class="pantry-item-top">
+                <span class="pantry-item-name">${escapeHtml(g.name)}</span>
+                <span class="pantry-item-amount">${escapeHtml(g.totalText)}</span>
+              </div>
+              <div class="pantry-item-sources">${escapeHtml(g.detailText)}</div>
+              ${
+                srcText
+                  ? `<div class="pantry-item-sourcing">📍 常买渠道：${escapeHtml(
+                      srcText
+                    )}${bundleBtn}</div>`
+                  : ""
+              }
+              ${
+                fridgeText || isMainGroup
+                  ? `<div class="pantry-item-fridge-row">
+                      <span class="pantry-item-fridge">${escapeHtml(fridgeText)}</span>
+                      <button type="button" class="pantry-to-fridge-btn" data-pantry-to-fridge="${escapeHtml(
+                        g.name
+                      )}" data-pantry-amount="${escapeHtml(g.totalText)}">📥 入冰箱</button>
+                    </div>`
+                  : ""
+              }
+            </div>
+          </div>
+        `;
+      })
+      .join("");
 
   const renderGroup = (title, groups, isMainGroup = false) => {
     if (groups.length === 0) return "";
     return `
       <div class="pantry-group-title">${title}</div>
-      ${groups
-        .map((g) => {
-          const checked = Boolean(checkedMap[g.key]);
-          const srcMatch = findSourcingForIngredient(g.name, sourcingItems);
-          const srcText =
-            srcMatch && (srcMatch.channel || srcMatch.shopOrBrand)
-              ? [srcMatch.channel, srcMatch.shopOrBrand].filter(Boolean).join(" · ")
-              : "";
-          const fridgeMatches = findFridgeMatchesForIngredient(g.name, fridgeItems);
-          const topFridge = fridgeMatches[0] || null;
-          const fridgeText = topFridge
-            ? `🧊 冰箱现有：${zoneLabelMap[topFridge.zone] || ""} ${topFridge.name}${
-                topFridge.grams ? ` ${formatWeightGrams(topFridge.grams)}` : ""
-              }`
-            : "";
-          return `
-            <div class="pantry-item-row ${checked ? "checked" : ""}" data-toggle-pantry="${escapeHtml(
-              g.key
-            )}">
-              <span class="pantry-checkbox">${checked ? "✓" : ""}</span>
-              <div class="pantry-item-text">
-                <div class="pantry-item-top">
-                  <span class="pantry-item-name">${escapeHtml(g.name)}</span>
-                  <span class="pantry-item-amount">${escapeHtml(g.totalText)}</span>
-                </div>
-                <div class="pantry-item-sources">${escapeHtml(g.detailText)}</div>
-                ${
-                  srcText
-                    ? `<div class="pantry-item-sourcing">📍 常买渠道：${escapeHtml(srcText)}</div>`
-                    : ""
-                }
-                ${
-                  fridgeText || isMainGroup
-                    ? `<div class="pantry-item-fridge-row">
-                        <span class="pantry-item-fridge">${escapeHtml(fridgeText)}</span>
-                        <button type="button" class="pantry-to-fridge-btn" data-pantry-to-fridge="${escapeHtml(
-                          g.name
-                        )}" data-pantry-amount="${escapeHtml(g.totalText)}">📥 入冰箱</button>
-                      </div>`
-                    : ""
-                }
-              </div>
-            </div>
-          `;
-        })
-        .join("")}
+      ${renderPantryRows(groups, isMainGroup)}
     `;
   };
 
@@ -905,6 +1072,47 @@ function renderWishlistPane() {
       `
       : "";
 
+  if (state.pantryGroupMode === "channel") {
+    const channelMap = new Map();
+    const allGroups = [
+      ...merged.mainGroups.map((g) => ({
+        ...g,
+        _kind: "main",
+        _srcMatch: findSourcingForIngredient(g.name, sourcingItems, {
+          preferredCategory: "main"
+        })
+      })),
+      ...merged.seasoningGroups.map((g) => ({
+        ...g,
+        _kind: "seasoning",
+        _srcMatch: findSourcingForIngredient(g.name, sourcingItems, {
+          preferredCategory: "seasoning"
+        })
+      }))
+    ];
+    const FALLBACK_CHAN = "🛒 菜场 / 自备 / 未指定渠道";
+    for (const g of allGroups) {
+      const ch = g._srcMatch?.channel?.trim() || FALLBACK_CHAN;
+      if (!channelMap.has(ch)) channelMap.set(ch, []);
+      channelMap.get(ch).push(g);
+    }
+    const sortedChannels = Array.from(channelMap.entries()).sort((a, b) => {
+      if (a[0] === FALLBACK_CHAN) return 1;
+      if (b[0] === FALLBACK_CHAN) return -1;
+      return b[1].length - a[1].length || a[0].localeCompare(b[0], "zh-CN");
+    });
+    const channelHtml = sortedChannels
+      .map(
+        ([ch, grpItems]) => `
+          <div class="pantry-group-title">${ch === FALLBACK_CHAN ? ch : `📍 ${escapeHtml(ch)} (${grpItems.length})`}</div>
+          ${renderPantryRows(grpItems, true)}
+        `
+      )
+      .join("");
+    pantryEl.innerHTML = channelHtml + customHtml;
+    return;
+  }
+
   pantryEl.innerHTML =
     renderGroup("🥩 主料采买", merged.mainGroups, true) +
     renderGroup("🧂 调料核对", merged.seasoningGroups, false) +
@@ -925,6 +1133,14 @@ function getFilteredSourcingItems() {
       const targetChan = f.slice(5);
       if ((item.channel || "").trim() !== targetChan) return false;
     }
+    if (f.startsWith("tag:")) {
+      const targetTag = f.slice(4);
+      if (!(item.tags || []).includes(targetTag)) return false;
+    }
+    if (f.startsWith("shop:")) {
+      const targetShop = f.slice(5);
+      if (getSourcingShopKey(item, "shop") !== targetShop) return false;
+    }
     if (q) {
       const hay = [
         item.name,
@@ -932,7 +1148,8 @@ function getFilteredSourcingItems() {
         item.shopOrBrand,
         item.priceNote,
         item.note,
-        item.linkOrCode
+        item.linkOrCode,
+        ...(item.tags || [])
       ]
         .join(" ")
         .toLowerCase();
@@ -952,10 +1169,19 @@ function renderSourcingView() {
     mobileSrcBadge.classList.toggle("hidden", items.length === 0);
   }
 
+  document.querySelectorAll("[data-src-view]").forEach((btn) => {
+    const active = btn.dataset.srcView === state.sourcingViewMode;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+  });
+
   const filterListEl = document.getElementById("sourcing-filter-list");
   if (filterListEl) {
     const channels = Array.from(
       new Set(items.map((x) => (x.channel || "").trim()).filter(Boolean))
+    );
+    const customTags = Array.from(
+      new Set(items.flatMap((x) => x.tags || []).filter(Boolean))
     );
     const baseFilters = [
       { key: "all", label: `全部 (${items.length})` },
@@ -968,8 +1194,20 @@ function renderSourcingView() {
       key: `chan:${ch}`,
       label: `📍 ${ch}`
     }));
+    const tagFilters = customTags.map((tag) => ({
+      key: `tag:${tag}`,
+      label: `🏷️ ${tag}`
+    }));
+    const activeShopFilter = state.sourcingFilter.startsWith("shop:")
+      ? [{ key: state.sourcingFilter, label: `🏪 ${state.sourcingFilter.slice(5)}` }]
+      : [];
 
-    filterListEl.innerHTML = [...baseFilters, ...channelFilters]
+    filterListEl.innerHTML = [
+      ...baseFilters,
+      ...activeShopFilter,
+      ...channelFilters,
+      ...tagFilters
+    ]
       .map(
         (f) =>
           `<button type="button" class="tag-chip ${
@@ -993,13 +1231,14 @@ function renderSourcingView() {
   if (!listEl) return;
 
   if (items.length === 0) {
+    listEl.className = "sourcing-grid";
     listEl.innerHTML = `
       <div class="empty-state-card">
         <div>${getAmeibaoSvg({ mood: "empty", size: 112 })}</div>
         <h3>还没有记录买菜好物渠道哦</h3>
         <p class="muted-text">${
           state.role === "family"
-            ? "记录经常回购的好食材、好调料是从山姆、盒马、淘宝还是菜市场哪家摊位买的，做菜买菜再也不迷路！"
+            ? "记录经常回购的好食材、好调料是从山姆、盒马、淘宝还是菜市场哪家摊位买的，支持自定义标签与按店凑单！"
             : "主人还没有整理买菜好物渠道心得呢～"
         }</p>
         ${
@@ -1013,11 +1252,12 @@ function renderSourcingView() {
   }
 
   if (filtered.length === 0) {
+    listEl.className = "sourcing-grid";
     listEl.innerHTML = `
       <div class="empty-state-card">
         <div>${getAmeibaoSvg({ mood: "empty", size: 108 })}</div>
         <h3>没有找到匹配的买菜好物</h3>
-        <p class="muted-text">换个渠道或名称关键词试试吧～</p>
+        <p class="muted-text">换个渠道、标签或名称关键词试试吧～</p>
         <div class="empty-state-actions">
           <button type="button" class="btn btn-ice" id="empty-reset-sourcing-btn">查看全部好物</button>
         </div>
@@ -1033,12 +1273,144 @@ function renderSourcingView() {
     try: { label: "📝 备选待试", cls: "try" }
   };
   const isFamily = state.role === "family";
+  const canEdit = isFamily && state.chefMode;
+  const shopCounts = buildSourcingShopCounts(items);
 
+  const renderSourcingTags = (item) =>
+    (item.tags || []).length > 0
+      ? `<div class="sourcing-tags-row">${item.tags
+          .map(
+            (t) =>
+              `<button type="button" class="sourcing-tag-pill" data-src-filter="tag:${escapeHtml(
+                t
+              )}"># ${escapeHtml(t)}</button>`
+          )
+          .join("")}</div>`
+      : "";
+
+  const renderItemActions = (item, showSearchRecipe = true) => {
+    const isHttpUrl = /^https?:\/\//i.test(item.linkOrCode || "");
+    return `
+      <div class="sourcing-card-actions">
+        <div class="sourcing-action-left">
+          ${
+            isHttpUrl
+              ? `<a class="mini-pill-btn" href="${escapeHtml(
+                  item.linkOrCode
+                )}" target="_blank" rel="noopener noreferrer">🔗 直达链接</a>`
+              : ""
+          }
+          <button type="button" class="mini-pill-btn" data-copy-sourcing="${escapeHtml(
+            item.id
+          )}">📋 复制信息</button>
+          ${
+            isFamily
+              ? `<button type="button" class="mini-pill-btn" data-src-to-pantry="${escapeHtml(
+                  item.id
+                )}">🧺 顺手加购</button>`
+              : ""
+          }
+          ${
+            showSearchRecipe
+              ? `<button type="button" class="mini-pill-btn" data-search-recipe-from-src="${escapeHtml(
+                  item.name
+                )}">🍳 搜相关菜谱</button>`
+              : ""
+          }
+        </div>
+        ${
+          canEdit
+            ? `
+              <div class="sourcing-action-right">
+                <button type="button" class="mini-link-btn" data-edit-sourcing="${escapeHtml(
+                  item.id
+                )}">✏️ 编辑</button>
+                <button type="button" class="mini-link-btn danger" data-delete-sourcing="${escapeHtml(
+                  item.id
+                )}">🗑️ 删除</button>
+              </div>
+            `
+            : ""
+        }
+      </div>
+    `;
+  };
+
+  if (state.sourcingViewMode === "shop" || state.sourcingViewMode === "channel") {
+    listEl.className = "sourcing-group-list";
+    const groups = groupSourcingByShop(filtered, state.sourcingViewMode);
+    const prefixIcon = state.sourcingViewMode === "shop" ? "🏪" : "📍";
+    listEl.innerHTML = groups
+      .map(
+        (grp) => `
+          <section class="sourcing-group-card">
+            <div class="sourcing-group-header">
+              <div class="sourcing-group-title-wrap">
+                <h3 class="sourcing-group-title">${prefixIcon} ${escapeHtml(grp.title)}</h3>
+                <span class="mini-tag color-sky">${grp.items.length} 件好物</span>
+                ${
+                  grp.mustCount > 0
+                    ? `<span class="mini-tag color-gold">⭐ ${grp.mustCount} 件无限回购</span>`
+                    : ""
+                }
+              </div>
+              <button type="button" class="btn btn-ice btn-sm" data-copy-shop-bundle="${escapeHtml(
+                grp.key
+              )}">📋 复制本店凑单清单</button>
+            </div>
+            <div class="sourcing-group-items">
+              ${grp.items
+                .map((item) => {
+                  const rm = ratingMeta[item.rating] || ratingMeta.must;
+                  const emoji = catEmoji[item.category] || "🛒";
+                  return `
+                    <article class="sourcing-group-item">
+                      <div class="sourcing-card-top">
+                        <div class="sourcing-card-title-row">
+                          <h4 class="sourcing-card-title">${emoji} ${escapeHtml(item.name)}</h4>
+                          <span class="sourcing-rating-badge ${rm.cls}">${rm.label}</span>
+                        </div>
+                        ${
+                          item.priceNote
+                            ? `<span class="sourcing-price-tag">💰 ${escapeHtml(
+                                item.priceNote
+                              )}</span>`
+                            : ""
+                        }
+                      </div>
+                      ${
+                        state.sourcingViewMode === "channel" && item.shopOrBrand
+                          ? `<div class="sourcing-meta-row"><span>🏪 ${escapeHtml(
+                              item.shopOrBrand
+                            )}</span></div>`
+                          : ""
+                      }
+                      ${renderSourcingTags(item)}
+                      ${
+                        item.note
+                          ? `<div class="sourcing-note-box">💡 ${escapeHtml(item.note)}</div>`
+                          : ""
+                      }
+                      ${renderItemActions(item, true)}
+                    </article>
+                  `;
+                })
+                .join("")}
+            </div>
+          </section>
+        `
+      )
+      .join("");
+    return;
+  }
+
+  listEl.className = "sourcing-grid";
   listEl.innerHTML = filtered
     .map((item) => {
       const rm = ratingMeta[item.rating] || ratingMeta.must;
       const emoji = catEmoji[item.category] || "🛒";
-      const isHttpUrl = /^https?:\/\//i.test(item.linkOrCode || "");
+      const shopKey = getSourcingShopKey(item, "shop");
+      const shopTotal = shopCounts.get(shopKey) || 0;
       return `
         <article class="sourcing-card">
           <div class="sourcing-card-top">
@@ -1054,13 +1426,26 @@ function renderSourcingView() {
           </div>
 
           ${
-            item.shopOrBrand || item.priceNote
+            item.shopOrBrand || item.priceNote || shopTotal >= 2
               ? `
                 <div class="sourcing-meta-row">
-                  ${item.shopOrBrand ? `<span>🏪 ${escapeHtml(item.shopOrBrand)}</span>` : ""}
+                  ${
+                    item.shopOrBrand
+                      ? `<span>🏪 <button type="button" class="sourcing-shop-btn" data-src-filter="shop:${escapeHtml(
+                          shopKey
+                        )}">${escapeHtml(item.shopOrBrand)}</button></span>`
+                      : ""
+                  }
                   ${
                     item.priceNote
                       ? `<span class="sourcing-price-tag">💰 ${escapeHtml(item.priceNote)}</span>`
+                      : ""
+                  }
+                  ${
+                    shopTotal >= 2
+                      ? `<button type="button" class="sourcing-bundle-pill" data-open-shop-bundle="${escapeHtml(
+                          shopKey
+                        )}">🤝 同店 ${shopTotal} 件 · 去凑单</button>`
                       : ""
                   }
                 </div>
@@ -1068,43 +1453,15 @@ function renderSourcingView() {
               : ""
           }
 
+          ${renderSourcingTags(item)}
+
           ${
             item.note
               ? `<div class="sourcing-note-box">💡 ${escapeHtml(item.note)}</div>`
               : ""
           }
 
-          <div class="sourcing-card-actions">
-            <div class="sourcing-action-left">
-              ${
-                isHttpUrl
-                  ? `<a class="mini-pill-btn" href="${escapeHtml(
-                      item.linkOrCode
-                    )}" target="_blank" rel="noopener noreferrer">🔗 直达链接</a>`
-                  : ""
-              }
-              <button type="button" class="mini-pill-btn" data-copy-sourcing="${escapeHtml(
-                item.id
-              )}">📋 复制信息</button>
-              <button type="button" class="mini-pill-btn" data-search-recipe-from-src="${escapeHtml(
-                item.name
-              )}">🍳 搜相关菜谱</button>
-            </div>
-            ${
-              isFamily
-                ? `
-                  <div class="sourcing-action-right">
-                    <button type="button" class="mini-link-btn" data-edit-sourcing="${escapeHtml(
-                      item.id
-                    )}">✏️ 编辑</button>
-                    <button type="button" class="mini-link-btn danger" data-delete-sourcing="${escapeHtml(
-                      item.id
-                    )}">🗑️ 删除</button>
-                  </div>
-                `
-                : ""
-            }
-          </div>
+          ${renderItemActions(item, true)}
         </article>
       `;
     })
@@ -1336,7 +1693,12 @@ function renderFridgeStatsView(logs) {
     btn.classList.toggle("active", Number(btn.dataset.statsDays) === state.fridgeStatsDays);
   });
 
-  const stats = computeFridgeStats(logs, state.fridgeStatsDays);
+  const stats = computeFridgeStats(
+    logs,
+    state.fridgeStatsDays,
+    Date.now(),
+    state.fridge?.archivedStats || null
+  );
   const cardsEl = document.getElementById("fridge-stats-cards");
   if (cardsEl) {
     const totalWeightMain = stats.eatGrams > 0 ? formatWeightGrams(stats.eatGrams) : "0g";
@@ -1344,6 +1706,12 @@ function renderFridgeStatsView(logs) {
       stats.eatGrams >= 100
         ? `约 ${Number((stats.eatGrams / 500).toFixed(1))} 斤`
         : "记录重量即可累加";
+    const wasteSub =
+      stats.discardCount > 0
+        ? stats.weightSaveRate !== stats.saveRate
+          ? `按重量 ${stats.weightSaveRate}% · 丢弃 ${stats.discardCount} 次`
+          : `丢弃 ${stats.discardCount} 次`
+        : "近期零丢弃！太棒啦";
     cardsEl.innerHTML = `
       <div class="stats-kpi-card">
         <div class="stats-kpi-label">🍽️ 吃掉次数</div>
@@ -1363,9 +1731,7 @@ function renderFridgeStatsView(logs) {
       <div class="stats-kpi-card">
         <div class="stats-kpi-label">💚 不浪费率</div>
         <div class="stats-kpi-value">${stats.saveRate}%</div>
-        <div class="stats-kpi-sub">${
-          stats.discardCount > 0 ? `丢弃 ${stats.discardCount} 次` : "近期零丢弃！太棒啦"
-        }</div>
+        <div class="stats-kpi-sub">${escapeHtml(wasteSub)}</div>
       </div>
     `;
   }
@@ -1386,11 +1752,15 @@ function renderFridgeStatsView(logs) {
         .map((g) => {
           const widthPct = Math.max(6, Math.round((g.count / maxCount) * 100));
           const wStr = g.grams > 0 ? ` · ${formatWeightGrams(g.grams)}` : "";
+          const pctStr =
+            stats.eatGrams > 0 && g.grams > 0
+              ? `${g.sharePct}% · 重占 ${g.weightSharePct}%`
+              : `${g.sharePct}%`;
           return `
             <div class="stats-bar-row">
               <div class="stats-bar-head">
                 <span>${g.emoji} ${escapeHtml(g.label)}</span>
-                <span>${g.count} 次${escapeHtml(wStr)} (${g.sharePct}%)</span>
+                <span>${g.count} 次${escapeHtml(wStr)} (${pctStr})</span>
               </div>
               <div class="stats-bar-track">
                 <div class="stats-bar-fill" style="width:${widthPct}%;"></div>
@@ -1425,20 +1795,25 @@ function renderFridgeStatsView(logs) {
     }
   }
 
+  const windowLogs = stats.filteredLogs || [];
   const logsCountEl = document.getElementById("fridge-logs-count-label");
   if (logsCountEl) {
-    logsCountEl.textContent = `累计永久留存 ${logs.length} 条记录`;
+    logsCountEl.textContent = `当前时段 ${windowLogs.length} 条（累计留存 ${logs.length} 条）`;
   }
 
+  const moreWrap = document.getElementById("fridge-logs-more-wrap");
   const logsEl = document.getElementById("fridge-logs-list");
   if (logsEl) {
-    if (logs.length === 0) {
+    if (windowLogs.length === 0) {
       logsEl.innerHTML =
-        '<p class="muted-text">还没有出库记录哦，平时吃完或清理食材都会安全存放在这里。</p>';
+        '<p class="muted-text">当前时间范围内还没有出库记录哦，平时吃完或清理食材都会安全存放在这里。</p>';
+      moreWrap?.classList.add("hidden");
     } else {
       const zoneShort = { chiller: "冷藏", freezer: "冷冻", pantry: "常温" };
-      logsEl.innerHTML = logs
-        .slice(0, 60)
+      const limitCount = state.fridgeLogsExpanded ? windowLogs.length : 40;
+      const visibleLogs = windowLogs.slice(0, limitCount);
+      moreWrap?.classList.toggle("hidden", windowLogs.length <= limitCount);
+      logsEl.innerHTML = visibleLogs
         .map((log) => {
           const grp = FOOD_GROUPS[log.foodGroup] || FOOD_GROUPS.other;
           const dateStr = log.actedAt ? log.actedAt.slice(0, 10) : "";
@@ -1482,24 +1857,108 @@ function renderFridgeStatsView(logs) {
   }
 }
 
-function renderAll() {
-  renderFilterChips();
-  renderRecipeGrid();
-  renderWishlistPane();
-  renderSourcingView();
-  renderFridgeView();
-  updateDefaultSpeech();
+function updateSummaryBadges() {
+  const srcCount = (state.sourcing?.items || []).length;
+  const srcBadge = document.getElementById("sourcing-count-badge");
+  if (srcBadge) srcBadge.textContent = String(srcCount);
+  const mobileSrcBadge = document.getElementById("mobile-sourcing-badge");
+  if (mobileSrcBadge) {
+    mobileSrcBadge.textContent = String(srcCount);
+    mobileSrcBadge.classList.toggle("hidden", srcCount === 0);
+  }
+
+  if (state.role === "family") {
+    const wishItems = state.wishlist?.items || [];
+    const feedBadgeText = document.getElementById("feed-badge-text");
+    if (feedBadgeText) {
+      feedBadgeText.textContent = `已投喂 ${state.wishlist.feedCount || 0} 次`;
+    }
+    const wishPill = document.getElementById("wishlist-count-pill");
+    if (wishPill) wishPill.textContent = `${wishItems.length} 道`;
+    const mobileWishBadge = document.getElementById("mobile-wishlist-badge");
+    if (mobileWishBadge) {
+      mobileWishBadge.textContent = String(wishItems.length);
+      mobileWishBadge.classList.toggle("hidden", wishItems.length === 0);
+    }
+
+    const frgCount = (state.fridge?.items || []).length;
+    const frgBadge = document.getElementById("fridge-count-badge");
+    if (frgBadge) frgBadge.textContent = String(frgCount);
+    const mobileFrgBadge = document.getElementById("mobile-fridge-badge");
+    if (mobileFrgBadge) {
+      mobileFrgBadge.textContent = String(frgCount);
+      mobileFrgBadge.classList.toggle("hidden", frgCount === 0);
+    }
+  }
 }
 
-async function openRecipeDetail(recipeId) {
+function isViewVisible(view) {
+  const isDesktop = window.matchMedia("(min-width: 1020px)").matches;
+  if (isDesktop) {
+    if (view === "recipes") return state.desktopTab === "recipes";
+    if (view === "wishlist") return state.role === "family" && state.desktopTab === "recipes";
+    if (view === "sourcing") return state.desktopTab === "sourcing";
+    if (view === "fridge") return state.role === "family" && state.desktopTab === "fridge";
+    return false;
+  }
+  if (view === "recipes") return state.mobileTab === "catalog";
+  if (view === "wishlist") return state.role === "family" && state.mobileTab === "wishlist";
+  if (view === "sourcing") return state.mobileTab === "sourcing";
+  if (view === "fridge") return state.role === "family" && state.mobileTab === "fridge";
+  return false;
+}
+
+function flushDirtyVisibleViews() {
+  if (isViewVisible("recipes") && state.dirtyViews.has("recipes")) {
+    renderFilterChips();
+    renderRecipeGrid();
+    state.dirtyViews.delete("recipes");
+  }
+  if (isViewVisible("wishlist") && state.dirtyViews.has("wishlist")) {
+    renderWishlistPane();
+    state.dirtyViews.delete("wishlist");
+  }
+  if (isViewVisible("sourcing") && state.dirtyViews.has("sourcing")) {
+    renderSourcingView();
+    state.dirtyViews.delete("sourcing");
+  }
+  if (isViewVisible("fridge") && state.dirtyViews.has("fridge")) {
+    renderFridgeView();
+    state.dirtyViews.delete("fridge");
+  }
+}
+
+function renderAll(forceAll = false) {
+  updateSummaryBadges();
+  updateDefaultSpeech();
+  if (forceAll) {
+    renderFilterChips();
+    renderRecipeGrid();
+    renderWishlistPane();
+    renderSourcingView();
+    renderFridgeView();
+    state.dirtyViews.clear();
+    return;
+  }
+  state.dirtyViews.add("recipes");
+  state.dirtyViews.add("wishlist");
+  state.dirtyViews.add("sourcing");
+  state.dirtyViews.add("fridge");
+  flushDirtyVisibleViews();
+}
+
+async function openRecipeDetail(recipeId, { skipHistory = false } = {}) {
+  const isSameRecipe = state.currentDetailId === recipeId;
   state.currentDetailId = recipeId;
-  state.detailStepDone.clear();
+  if (!isSameRecipe) {
+    state.detailScale = 1;
+  }
   const container = document.getElementById("recipe-detail-content");
   container.innerHTML = `<div style="text-align:center;padding:30px;">${getAmeibaoSvg({
     mood: "cooking",
     size: 96
   })}<p class="muted-text">阿咩豹正在翻开菜谱…</p></div>`;
-  openModal("recipe-detail-modal");
+  openModal("recipe-detail-modal", { skipHistory });
 
   let recipe = state.recipeCache.get(recipeId);
   if (!recipe) {
@@ -1521,6 +1980,8 @@ function renderRecipeDetailContent(recipe) {
   const isFamily = state.role === "family";
   const inWish = (state.wishlist.items || []).some((i) => i.recipeId === recipe.id);
   const sourcingItems = state.sourcing?.items || [];
+  const doneSet = getDoneSteps(recipe.id);
+  const scale = state.detailScale || 1;
 
   const heroHtml = recipe.imagePath
     ? `<div class="detail-hero"><img src="${escapeHtml(
@@ -1541,7 +2002,7 @@ function renderRecipeDetailContent(recipe) {
     ? "还没填哦，开启主厨模式随时补充～"
     : "暂未记录详细材料";
 
-  const renderIngList = (items) => {
+  const renderIngList = (items, preferredCategory) => {
     if (!items || items.length === 0) {
       return `<p class="muted-text">${emptyIngMsg}</p>`;
     }
@@ -1549,7 +2010,9 @@ function renderRecipeDetailContent(recipe) {
     const zoneShort = { freezer: "冷冻", chiller: "冷藏", pantry: "常温" };
     return `<div class="ing-pill-list">${items
       .map((ing) => {
-        const match = findSourcingForIngredient(ing.name, sourcingItems);
+        const match = findSourcingForIngredient(ing.name, sourcingItems, {
+          preferredCategory
+        });
         const channelBadge =
           match && match.channel
             ? `<button type="button" class="ing-source-pill" data-jump-sourcing="${escapeHtml(
@@ -1563,6 +2026,7 @@ function renderRecipeDetailContent(recipe) {
               frgTop.grams ? formatWeightGrams(frgTop.grams) : zoneShort[frgTop.zone] || "有库存"
             }</span>`
           : "";
+        const scaledAmt = scaleIngredientAmount(ing.amount, scale);
         return `
           <div class="ing-row-item">
             <button type="button" class="ing-search-link" data-search-ing="${escapeHtml(
@@ -1571,7 +2035,7 @@ function renderRecipeDetailContent(recipe) {
             <div class="detail-ing-right">
               ${fridgeBadge}
               ${channelBadge}
-              <span class="ing-amount-tag">${escapeHtml(ing.amount || "适量")}</span>
+              <span class="ing-amount-tag">${escapeHtml(scaledAmt)}</span>
             </div>
           </div>
         `;
@@ -1582,24 +2046,40 @@ function renderRecipeDetailContent(recipe) {
   const stepsHtml =
     recipe.steps && recipe.steps.length > 0
       ? `<ol class="steps-list">${recipe.steps
-          .map(
-            (step, idx) => `
-              <li class="step-item ${state.detailStepDone.has(idx) ? "done" : ""}" data-toggle-step="${idx}">
+          .map((step, idx) => {
+            const timers = extractStepTimers(step);
+            const timersHtml =
+              timers.length > 0
+                ? `<div class="step-timers-row">${timers
+                    .map(
+                      (t) =>
+                        `<button type="button" class="step-timer-btn" data-start-timer="${t.seconds}" data-timer-label="${escapeHtml(
+                          t.label
+                        )}">⏱️ ${escapeHtml(t.label)}</button>`
+                    )
+                    .join("")}</div>`
+                : "";
+            return `
+              <li class="step-item ${doneSet.has(idx) ? "done" : ""}" data-toggle-step="${idx}">
                 <span class="step-num">${idx + 1}</span>
-                <span>${escapeHtml(step)}</span>
+                <div class="step-body-wrap">
+                  <span>${escapeHtml(step)}</span>
+                  ${timersHtml}
+                </div>
               </li>
-            `
-          )
+            `;
+          })
           .join("")}</ol>`
       : `<p class="muted-text">${
           isFamily ? "还没记录具体做法步骤。" : "暂未记录具体做法步骤。"
         }</p>`;
 
   const wakeLockSupported = "wakeLock" in navigator;
+  const scaleFactors = [0.5, 1, 1.5, 2];
 
   container.innerHTML = `
     ${heroHtml}
-    <h2 class="detail-title">${escapeHtml(recipe.title)}</h2>
+    <h2 id="detail-modal-title" class="detail-title">${escapeHtml(recipe.title)}</h2>
     <div class="recipe-card-tags" style="margin-bottom:8px;">
       ${tagsHtml}
       ${recipe.status === "draft" ? '<span class="mini-tag color-gold">📝 待补全</span>' : ""}
@@ -1625,10 +2105,13 @@ function renderRecipeDetailContent(recipe) {
       ${
         wakeLockSupported
           ? `<button type="button" id="detail-wakelock-btn" class="btn btn-ghost btn-sm wakelock-btn ${
-              state.wakeLock.active ? "active" : ""
-            }">${state.wakeLock.active ? "🔆 屏幕常亮中" : "💡 做菜常亮"}</button>`
+              wakeLockCtrl.state.active ? "active" : ""
+            }">${wakeLockCtrl.state.active ? "🔆 屏幕常亮中" : "💡 做菜常亮"}</button>`
           : ""
       }
+      <button type="button" class="btn btn-ghost btn-sm" data-detail-share="${escapeHtml(
+        recipe.id
+      )}">🔗 分享菜谱</button>
       ${
         isFamily && state.chefMode
           ? `
@@ -1643,21 +2126,44 @@ function renderRecipeDetailContent(recipe) {
       }
     </div>
 
+    <div class="detail-scale-bar">
+      <span class="muted-text" style="font-weight:700;">⚖️ 份量倍率换算</span>
+      <div class="detail-scale-pills">
+        ${scaleFactors
+          .map(
+            (f) =>
+              `<button type="button" class="mini-pill-btn ${
+                scale === f ? "active" : ""
+              }" data-detail-scale="${f}">${f}x</button>`
+          )
+          .join("")}
+      </div>
+    </div>
+
     <div class="detail-ingredients-grid">
       <div class="detail-box">
         <h3>🥩 主料</h3>
-        ${renderIngList(recipe.mainIngredients)}
+        ${renderIngList(recipe.mainIngredients, "main")}
       </div>
       <div class="detail-box seasoning-box">
         <h3>🧂 调料与香料</h3>
-        ${renderIngList(recipe.seasonings)}
+        ${renderIngList(recipe.seasonings, "seasoning")}
       </div>
     </div>
 
     <div class="field-group">
       <div class="field-label-row">
         <span class="field-label">👩‍🍳 做法步骤</span>
-        <span class="muted-text">做菜时点击每一步可划掉标记</span>
+        <div style="display:flex;align-items:center;gap:8px;">
+          ${
+            doneSet.size > 0
+              ? `<button type="button" class="mini-link-btn" data-reset-steps="${escapeHtml(
+                  recipe.id
+                )}">重置步骤</button>`
+              : ""
+          }
+          <span class="muted-text">点击每步可划掉标记，点时间可计时</span>
+        </div>
       </div>
       ${stepsHtml}
     </div>
@@ -1703,6 +2209,11 @@ function resetEditorState(recipe = null) {
   document.getElementById("batch-main-box").classList.add("hidden");
   document.getElementById("batch-seasoning-box").classList.add("hidden");
   document.getElementById("batch-steps-box").classList.add("hidden");
+  document.getElementById("smart-recipe-paste-box")?.classList.add("hidden");
+  const smartPasteTextarea = document.getElementById("smart-recipe-paste-textarea");
+  if (smartPasteTextarea) smartPasteTextarea.value = "";
+  const smartToggleBtn = document.getElementById("toggle-smart-recipe-paste");
+  if (smartToggleBtn) smartToggleBtn.textContent = "展开粘贴";
 
   renderEditorPhotoPreview();
   renderEditorTagsPicker();
@@ -1749,7 +2260,7 @@ function renderEditorPhotoPreview(dataUrl = null) {
     area.innerHTML = `
       <div class="photo-placeholder-inner">
         <span class="photo-icon">📷</span>
-        <span>点击从相册选成品图（自动压缩，不怕占空间）</span>
+        <span>点击选图、拖拽照片到这里，或按 Ctrl+V 直接粘贴截图（自动压缩）</span>
       </div>
     `;
     removeBtn.classList.add("hidden");
@@ -1914,13 +2425,36 @@ function renderSourcingPickerStates() {
   });
 }
 
+function renderSourcingTagsPicker() {
+  const container = document.getElementById("sourcing-tags-picker");
+  if (!container) return;
+  const tagSet = new Set(PRESET_SOURCING_TAGS);
+  for (const item of state.sourcing?.items || []) {
+    for (const t of item.tags || []) {
+      if (t) tagSet.add(t);
+    }
+  }
+  for (const t of state.sourcingEditor.tags || []) {
+    if (t) tagSet.add(t);
+  }
+  container.innerHTML = Array.from(tagSet)
+    .map((t) => {
+      const active = state.sourcingEditor.tags.has(t);
+      return `<button type="button" class="tag-chip ${active ? "active" : ""}" data-sourcing-tag="${escapeHtml(
+        t
+      )}">🏷️ ${escapeHtml(t)}</button>`;
+    })
+    .join("");
+}
+
 function openSourcingEditor(item = null) {
   if (state.role !== "family") return;
   state.sourcingEditor = {
     id: item?.id || null,
     dirty: false,
     category: item?.category || "main",
-    rating: item?.rating || "must"
+    rating: item?.rating || "must",
+    tags: new Set(item?.tags || [])
   };
 
   document.getElementById("sourcing-editor-title").textContent = item
@@ -1932,7 +2466,10 @@ function openSourcingEditor(item = null) {
   document.getElementById("sourcing-price").value = item?.priceNote || "";
   document.getElementById("sourcing-link").value = item?.linkOrCode || "";
   document.getElementById("sourcing-note").value = item?.note || "";
+  const newTagInput = document.getElementById("sourcing-new-tag-input");
+  if (newTagInput) newTagInput.value = "";
   renderSourcingPickerStates();
+  renderSourcingTagsPicker();
   openModal("sourcing-editor-modal");
   setTimeout(() => {
     document.getElementById("sourcing-name")?.focus();
@@ -1955,6 +2492,7 @@ async function saveSourcingForm() {
     priceNote: document.getElementById("sourcing-price").value.trim(),
     linkOrCode: document.getElementById("sourcing-link").value.trim(),
     rating: state.sourcingEditor.rating,
+    tags: Array.from(state.sourcingEditor.tags),
     note: document.getElementById("sourcing-note").value.trim()
   };
 
@@ -2217,19 +2755,27 @@ function openCookDeductModal(recipe) {
   const matches = findFridgeMatchesForRecipe(recipe, fridgeItems);
   if (matches.length === 0) return;
 
-  const recipeIngs = [...(recipe.mainIngredients || []), ...(recipe.seasonings || [])];
+  const mainIngs = recipe.mainIngredients || [];
+  const seaIngs = recipe.seasonings || [];
   const entries = matches.map((frgItem) => {
     let recipeGrams = null;
-    for (const ing of recipeIngs) {
-      const ingName = typeof ing === "string" ? ing : ing?.name;
-      const amt = typeof ing === "string" ? "" : ing?.amount;
-      if (ingName && findFridgeMatchesForIngredient(ingName, [frgItem]).length > 0) {
-        const g = parseWeightToGrams(amt);
-        if (g) {
-          recipeGrams = g;
-          break;
+    const findGramsInList = (ings) => {
+      for (const ing of ings) {
+        const ingName = typeof ing === "string" ? ing : ing?.name;
+        const amt = typeof ing === "string" ? "" : ing?.amount;
+        if (ingName && findFridgeMatchesForIngredient(ingName, [frgItem]).length > 0) {
+          const g = parseWeightToGrams(amt);
+          if (g) return g;
         }
       }
+      return null;
+    };
+    recipeGrams = findGramsInList(mainIngs);
+    if (
+      recipeGrams === null &&
+      (frgItem.prepType === "ready" || frgItem.foodGroup === "other")
+    ) {
+      recipeGrams = findGramsInList(seaIngs);
     }
     return { item: frgItem, recipeGrams };
   });
@@ -2409,8 +2955,135 @@ async function toggleWishlistItem(recipeId) {
   }
 }
 
+function inferDefaultFridgeZone(name) {
+  const s = String(name || "").trim();
+  if (/冻|肥牛|雪糕|水饺|饺子|丸子|虾仁/.test(s)) return "freezer";
+  if (/土豆|马铃薯|红薯|紫薯|洋葱|南瓜|玉米|胡萝卜|干|面|米/.test(s)) return "pantry";
+  return "chiller";
+}
+
+function openPantryToFridgeModal() {
+  if (state.role !== "family") return;
+  const merged = mergePantryIngredients(state.wishlist.items || [], state.recipeCache);
+  const checkedMap = state.wishlist.checkedIngredients || {};
+  const candidates = merged.mainGroups
+    .filter((g) => Boolean(checkedMap[g.key]))
+    .map((g) => {
+      const grams = parseWeightToGrams(g.totalText.replace(/^共\s*/, ""));
+      const foodGroup = inferFoodGroup(g.name, "raw");
+      const zone = inferDefaultFridgeZone(g.name);
+      return {
+        key: g.key,
+        name: g.name,
+        grams,
+        quantityNote: grams ? "" : g.totalText === "适量" ? "" : g.totalText,
+        zone,
+        foodGroup,
+        totalText: g.totalText
+      };
+    });
+
+  if (candidates.length === 0) {
+    showToast("请先勾选至少一项已买好的主料哦～");
+    return;
+  }
+
+  state.pantryToFridgeCandidates = candidates;
+  const listEl = document.getElementById("pantry-to-fridge-list");
+  listEl.innerHTML = candidates
+    .map((c, idx) => {
+      const grp = FOOD_GROUPS[c.foodGroup] || FOOD_GROUPS.other;
+      const weightLabel = c.grams ? formatWeightGrams(c.grams) : c.quantityNote || "未记克数";
+      return `
+        <div class="cook-deduct-row">
+          <label class="cook-deduct-check">
+            <input type="checkbox" checked data-ptf-check="${idx}" />
+            <span>${grp.emoji} ${escapeHtml(c.name)}</span>
+            <span class="muted-text">${escapeHtml(weightLabel)}</span>
+          </label>
+          <select class="cook-deduct-mode" data-ptf-zone="${idx}">
+            <option value="chiller" ${c.zone === "chiller" ? "selected" : ""}>🧊 冷藏室</option>
+            <option value="freezer" ${c.zone === "freezer" ? "selected" : ""}>❄️ 冷冻室</option>
+            <option value="pantry" ${c.zone === "pantry" ? "selected" : ""}>🧺 常温储物</option>
+          </select>
+        </div>
+      `;
+    })
+    .join("");
+
+  openModal("pantry-to-fridge-modal");
+}
+
+async function copyPantryListText() {
+  const items = state.wishlist.items || [];
+  const merged = mergePantryIngredients(items, state.recipeCache);
+  const checkedMap = state.wishlist.checkedIngredients || {};
+  const customItems = (state.wishlist.customItems || []).filter((c) => !c.checked);
+  const sourcingItems = state.sourcing?.items || [];
+
+  const pendingMains = merged.mainGroups
+    .filter((g) => !checkedMap[g.key])
+    .map((g) => ({
+      ...g,
+      _src: findSourcingForIngredient(g.name, sourcingItems, { preferredCategory: "main" })
+    }));
+  const pendingSeas = merged.seasoningGroups
+    .filter((g) => !checkedMap[g.key])
+    .map((g) => ({
+      ...g,
+      _src: findSourcingForIngredient(g.name, sourcingItems, { preferredCategory: "seasoning" })
+    }));
+
+  const allPending = [...pendingMains, ...pendingSeas];
+  if (allPending.length === 0 && customItems.length === 0) {
+    showToast("待买清单里的食材都备齐啦！");
+    return;
+  }
+
+  const byChannel = new Map();
+  const FALLBACK_CH = "菜场 / 自备 / 未指定渠道";
+  for (const g of allPending) {
+    const ch = g._src?.channel?.trim() || FALLBACK_CH;
+    if (!byChannel.has(ch)) byChannel.set(ch, []);
+    byChannel.get(ch).push(g);
+  }
+  const sorted = Array.from(byChannel.entries()).sort((a, b) => {
+    if (a[0] === FALLBACK_CH) return 1;
+    if (b[0] === FALLBACK_CH) return -1;
+    return b[1].length - a[1].length;
+  });
+
+  const lines = [`🛒 阿咩豹买菜清单（${allPending.length + customItems.length} 样待买）`];
+  for (const [ch, list] of sorted) {
+    lines.push("", `【${ch}】`);
+    for (const g of list) {
+      const shopTag = g._src?.shopOrBrand ? ` · ${g._src.shopOrBrand}` : "";
+      lines.push(`- ${g.name} ${g.totalText}（${g.detailText}${shopTag}）`);
+    }
+  }
+  if (customItems.length > 0) {
+    lines.push("", "【临时顺便买】");
+    for (const c of customItems) {
+      lines.push(`- ${c.text}`);
+    }
+  }
+
+  const text = lines.join("\n");
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      showToast("📋 已复制买菜清单，直接发微信吧！");
+    } else {
+      showToast("当前浏览器不支持一键复制");
+    }
+  } catch {
+    showToast("复制失败，请检查剪贴板权限");
+  }
+}
+
 async function handleCookDish(recipeId) {
   if (state.role !== "family") return;
+  await flushPendingPantryUpdates();
   const cachedRecipe =
     state.recipeCache.get(recipeId) ||
     state.index.recipes.find((r) => r.id === recipeId) ||
@@ -2420,6 +3093,7 @@ async function handleCookDish(recipeId) {
     if (res.wishlist) state.wishlist = res.wishlist;
     if (res.index) state.index = res.index;
     state.recipeCache.delete(recipeId);
+    clearDoneSteps(recipeId);
     persistLocalSnapshot();
     renderAll();
 
@@ -2437,6 +3111,17 @@ async function handleCookDish(recipeId) {
     }
   } catch (err) {
     showToast(err.message);
+  }
+}
+
+function handleDeepLinkFromHash() {
+  if (!state.authenticated) return;
+  const m = window.location.hash.match(/^#recipe\/([a-zA-Z0-9_-]{3,80})$/);
+  if (!m) return;
+  const targetId = m[1];
+  const exists = (state.index?.recipes || []).some((r) => r.id === targetId);
+  if (exists && state.currentDetailId !== targetId) {
+    openRecipeDetail(targetId, { skipHistory: true });
   }
 }
 
@@ -2465,6 +3150,7 @@ async function loadInitialWorkspace() {
     persistLocalSnapshot();
     renderAppShell();
     await ensureWishlistRecipesLoaded();
+    handleDeepLinkFromHash();
   } catch (err) {
     if (err.status === 401) {
       state.authenticated = false;
@@ -2481,12 +3167,20 @@ async function maybeSilentRefresh() {
   if (!state.authenticated) return;
   if (document.visibilityState === "hidden") return;
   if (Date.now() - state.lastSyncAt < SILENT_SYNC_INTERVAL_MS) return;
-  const editorOpen = !document.getElementById("recipe-editor-modal")?.classList.contains("hidden");
-  const srcEditorOpen = !document.getElementById("sourcing-editor-modal")?.classList.contains("hidden");
-  const frgEditorOpen = !document.getElementById("fridge-editor-modal")?.classList.contains("hidden");
-  const frgConsumeOpen = !document.getElementById("fridge-consume-modal")?.classList.contains("hidden");
-  const cookDeductOpen = !document.getElementById("cook-deduct-modal")?.classList.contains("hidden");
-  if (editorOpen || srcEditorOpen || frgEditorOpen || frgConsumeOpen || cookDeductOpen) return;
+  if (pantryFlushing || Object.keys(pendingPantryUpdates).length > 0) return;
+
+  const busyModalIds = [
+    "recipe-editor-modal",
+    "sourcing-editor-modal",
+    "fridge-editor-modal",
+    "fridge-consume-modal",
+    "cook-deduct-modal",
+    "pantry-to-fridge-modal",
+    "import-backup-modal"
+  ];
+  if (busyModalIds.some((id) => !document.getElementById(id)?.classList.contains("hidden"))) {
+    return;
+  }
 
   try {
     const data = await api.bootstrap();
@@ -2557,6 +3251,7 @@ function switchDesktopTab(tab) {
         : "catalog";
   applyRoleUi();
   applyChefModeUi();
+  flushDirtyVisibleViews();
 }
 
 function switchMobileTab(tab) {
@@ -2581,9 +3276,13 @@ function switchMobileTab(tab) {
     ensureWishlistRecipesLoaded();
   }
   applyChefModeUi();
+  flushDirtyVisibleViews();
 }
 
 async function handleLogout() {
+  clearTimeout(pantryFlushTimer);
+  pendingPantryUpdates = {};
+  cookingTimers.clearAll();
   await api.logout();
   state.authenticated = false;
   state.role = "family";
@@ -2596,8 +3295,9 @@ async function handleLogout() {
     history: []
   };
   state.recipeCache.clear();
-  closeModal("settings-modal");
-  closeModal("recipe-detail-modal");
+  for (const id of MODAL_STACK_ORDER) {
+    closeModal(id);
+  }
   renderLockScreen();
 }
 
@@ -2645,10 +3345,9 @@ function bindEvents() {
     state.chefMode = !state.chefMode;
     saveChefMode(state.chefMode);
     applyChefModeUi();
-    renderFilterChips();
-    renderRecipeGrid();
+    renderAll();
     if (state.chefMode) {
-      setSpeechBubble("戴好厨师帽！现在可以新增或修改菜谱啦～");
+      setSpeechBubble("戴好厨师帽！现在可以新增或修改菜谱、编辑好物啦～");
       showToast("已开启主厨模式");
     } else {
       updateDefaultSpeech();
@@ -2813,6 +3512,20 @@ function bindEvents() {
 
   document.getElementById("wishlist-pane").addEventListener("click", async (e) => {
     if (state.role !== "family") return;
+    const jumpShopBtn = e.target.closest("[data-jump-sourcing-shop]");
+    if (jumpShopBtn) {
+      e.stopPropagation();
+      const shopKey = jumpShopBtn.dataset.jumpSourcingShop;
+      state.sourcingSearch = "";
+      srcSearchInput.value = "";
+      srcClearSearchBtn.classList.add("hidden");
+      state.sourcingViewMode = "shop";
+      state.sourcingFilter = `shop:${shopKey}`;
+      switchDesktopTab("sourcing");
+      renderAll();
+      showToast(`🏪 已为你打开「${shopKey}」凑单好物列表`);
+      return;
+    }
     const toFridgeBtn = e.target.closest("[data-pantry-to-fridge]");
     if (toFridgeBtn) {
       e.stopPropagation();
@@ -2837,6 +3550,21 @@ function bindEvents() {
       renderWishlistPane();
       const input = document.querySelector(`[data-note-input="${state.editingNoteRecipeId}"]`);
       if (input) input.focus();
+      return;
+    }
+    const quickNoteBtn = e.target.closest("[data-quick-wish-note]");
+    if (quickNoteBtn) {
+      const id = quickNoteBtn.dataset.quickWishNote;
+      const note = quickNoteBtn.dataset.noteVal || "";
+      try {
+        const res = await api.addWishlist(id, note);
+        if (res.wishlist) state.wishlist = res.wishlist;
+        state.editingNoteRecipeId = null;
+        persistLocalSnapshot();
+        renderWishlistPane();
+      } catch (err) {
+        showToast(err.message);
+      }
       return;
     }
     const saveNoteBtn = e.target.closest("[data-save-note]");
@@ -2900,23 +3628,81 @@ function bindEvents() {
     if (pantryRow) {
       const key = pantryRow.dataset.togglePantry;
       const nextVal = !Boolean(state.wishlist.checkedIngredients?.[key]);
-      if (nextVal) state.wishlist.checkedIngredients[key] = true;
-      else delete state.wishlist.checkedIngredients[key];
-      renderWishlistPane();
-      try {
-        const res = await api.checkPantry({ key, checked: nextVal });
-        if (res.wishlist) state.wishlist = res.wishlist;
-        persistLocalSnapshot();
-      } catch (err) {
-        showToast(err.message);
-      }
+      queuePantryUpdate(key, nextVal);
     }
   });
+
+  document.getElementById("pantry-group-mode-btn").addEventListener("click", () => {
+    state.pantryGroupMode = state.pantryGroupMode === "type" ? "channel" : "type";
+    renderWishlistPane();
+  });
+
+  document.getElementById("copy-pantry-list-btn").addEventListener("click", () => {
+    copyPantryListText();
+  });
+
+  document.getElementById("pantry-batch-fridge-btn").addEventListener("click", async () => {
+    await flushPendingPantryUpdates();
+    openPantryToFridgeModal();
+  });
+
+  document
+    .getElementById("pantry-to-fridge-form")
+    .addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const candidates = state.pantryToFridgeCandidates || [];
+      const selected = [];
+      const keysToClear = [];
+      candidates.forEach((c, idx) => {
+        const cb = document.querySelector(`[data-ptf-check="${idx}"]`);
+        const sel = document.querySelector(`[data-ptf-zone="${idx}"]`);
+        if (!cb?.checked) return;
+        selected.push({
+          name: c.name,
+          zone: sel?.value || c.zone || "chiller",
+          prepType: "raw",
+          foodGroup: c.foodGroup,
+          grams: c.grams,
+          quantityNote: c.quantityNote
+        });
+        keysToClear.push(c.key);
+      });
+
+      if (selected.length === 0) {
+        showToast("请至少勾选一项要入冰箱的主料");
+        return;
+      }
+
+      const btn = document.getElementById("pantry-to-fridge-confirm-btn");
+      btn.disabled = true;
+      btn.textContent = "存入中…";
+      try {
+        const res = await api.createFridgeItemsBatch(selected);
+        if (res.fridge) state.fridge = res.fridge;
+        const shouldClear = document.getElementById("pantry-to-fridge-clear-checked")?.checked;
+        if (shouldClear && keysToClear.length > 0) {
+          const updates = {};
+          for (const k of keysToClear) updates[k] = false;
+          const wRes = await api.checkPantry({ updates });
+          if (wRes.wishlist) state.wishlist = wRes.wishlist;
+        }
+        persistLocalSnapshot();
+        closeModal("pantry-to-fridge-modal");
+        renderAll();
+        showToast(`🧊 已将 ${res.addedCount || selected.length} 样主料存入冰箱！`);
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "确认一键存入冰箱";
+      }
+    });
 
   document
     .getElementById("clear-checked-pantry-btn")
     .addEventListener("click", async () => {
       if (state.role !== "family") return;
+      await flushPendingPantryUpdates();
       try {
         const res = await api.clearAllCheckedPantry();
         if (res.wishlist) state.wishlist = res.wishlist;
@@ -2963,6 +3749,15 @@ function bindEvents() {
     renderSourcingView();
   });
 
+  document.querySelectorAll("[data-src-view]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const view = btn.dataset.srcView;
+      state.sourcingViewMode =
+        view === "shop" ? "shop" : view === "channel" ? "channel" : "card";
+      renderSourcingView();
+    });
+  });
+
   document.getElementById("sourcing-filter-list").addEventListener("click", (e) => {
     const btn = e.target.closest("[data-src-filter]");
     if (!btn) return;
@@ -2994,6 +3789,76 @@ function bindEvents() {
       srcClearSearchBtn.classList.add("hidden");
       state.sourcingFilter = "all";
       renderSourcingView();
+      return;
+    }
+
+    const filterInCardBtn = e.target.closest("[data-src-filter]");
+    if (filterInCardBtn) {
+      const val = filterInCardBtn.dataset.srcFilter;
+      state.sourcingFilter = state.sourcingFilter === val ? "all" : val;
+      renderSourcingView();
+      return;
+    }
+
+    const bundleBtn = e.target.closest("[data-open-shop-bundle]");
+    if (bundleBtn) {
+      const shopKey = bundleBtn.dataset.openShopBundle;
+      state.sourcingViewMode = "shop";
+      state.sourcingFilter = `shop:${shopKey}`;
+      renderSourcingView();
+      return;
+    }
+
+    const copyBundleBtn = e.target.closest("[data-copy-shop-bundle]");
+    if (copyBundleBtn) {
+      const groupKey = copyBundleBtn.dataset.copyShopBundle;
+      const mode = state.sourcingViewMode === "channel" ? "channel" : "shop";
+      const groups = groupSourcingByShop(getFilteredSourcingItems(), mode);
+      const grp = groups.find((g) => g.key === groupKey);
+      if (!grp) return;
+      const lines = [
+        `🏪 ${grp.title} 凑单好物清单（${grp.items.length} 件）`,
+        ...grp.items.map((item) => {
+          const parts = [
+            `- ${item.name}`,
+            item.priceNote ? `(${item.priceNote})` : "",
+            item.note ? `· ${item.note}` : "",
+            item.linkOrCode ? `[${item.linkOrCode}]` : ""
+          ].filter(Boolean);
+          return parts.join(" ");
+        })
+      ];
+      const text = lines.join("\n");
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(text);
+          showToast(`📋 已复制「${grp.title}」凑单清单`);
+        } else {
+          showToast(text);
+        }
+      } catch {
+        showToast(text);
+      }
+      return;
+    }
+
+    const toPantryBtn = e.target.closest("[data-src-to-pantry]");
+    if (toPantryBtn) {
+      if (state.role !== "family") return;
+      const id = toPantryBtn.dataset.srcToPantry;
+      const item = (state.sourcing?.items || []).find((x) => x.id === id);
+      if (!item) return;
+      const suffix = [item.channel, item.shopOrBrand].filter(Boolean).join("·");
+      const text = (suffix ? `${item.name}（${suffix}）` : item.name).slice(0, 60);
+      try {
+        const res = await api.mutateCustomItem({ action: "add", text });
+        if (res.wishlist) state.wishlist = res.wishlist;
+        persistLocalSnapshot();
+        renderAll();
+        showToast(`🧺 已把「${item.name}」加入顺便买清单`);
+      } catch (err) {
+        showToast(err.message);
+      }
       return;
     }
 
@@ -3064,6 +3929,30 @@ function bindEvents() {
   const sourcingForm = document.getElementById("sourcing-editor-form");
   sourcingForm.addEventListener("input", () => {
     state.sourcingEditor.dirty = true;
+  });
+  document.getElementById("sourcing-tags-picker").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-sourcing-tag]");
+    if (!btn) return;
+    const tag = btn.dataset.sourcingTag;
+    if (state.sourcingEditor.tags.has(tag)) state.sourcingEditor.tags.delete(tag);
+    else state.sourcingEditor.tags.add(tag);
+    state.sourcingEditor.dirty = true;
+    renderSourcingTagsPicker();
+  });
+  document.getElementById("sourcing-add-tag-btn").addEventListener("click", () => {
+    const input = document.getElementById("sourcing-new-tag-input");
+    const tag = input.value.trim().slice(0, 20);
+    if (!tag) return;
+    state.sourcingEditor.tags.add(tag);
+    state.sourcingEditor.dirty = true;
+    input.value = "";
+    renderSourcingTagsPicker();
+  });
+  sourcingForm.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && e.target.id === "sourcing-new-tag-input") {
+      e.preventDefault();
+      document.getElementById("sourcing-add-tag-btn").click();
+    }
   });
   document.getElementById("sourcing-category-picker").addEventListener("click", (e) => {
     const btn = e.target.closest("[data-src-cat]");
@@ -3217,6 +4106,13 @@ function bindEvents() {
     const statsDaysBtn = e.target.closest("[data-stats-days]");
     if (statsDaysBtn) {
       state.fridgeStatsDays = Number(statsDaysBtn.dataset.statsDays);
+      state.fridgeLogsExpanded = false;
+      renderFridgeView();
+      return;
+    }
+
+    if (e.target.closest("#fridge-logs-more-btn")) {
+      state.fridgeLogsExpanded = true;
       renderFridgeView();
       return;
     }
@@ -3451,14 +4347,77 @@ function bindEvents() {
   // Recipe detail modal events
   document.getElementById("recipe-detail-content").addEventListener("click", async (e) => {
     if (e.target.closest("#detail-wakelock-btn")) {
-      if (state.wakeLock.active) {
-        await releaseWakeLock();
+      if (wakeLockCtrl.state.active) {
+        await wakeLockCtrl.release();
         showToast("已关闭做菜常亮");
       } else {
-        state.wakeLock.wanted = true;
-        const ok = await acquireWakeLock();
+        wakeLockCtrl.setWanted(true);
+        const ok = await wakeLockCtrl.acquire();
         showToast(ok ? "已开启做菜屏幕常亮 💡" : "当前环境暂时无法锁定屏幕常亮");
       }
+      return;
+    }
+
+    const scaleBtn = e.target.closest("[data-detail-scale]");
+    if (scaleBtn) {
+      const nextScale = Number(scaleBtn.dataset.detailScale);
+      if (Number.isFinite(nextScale) && nextScale > 0) {
+        state.detailScale = nextScale;
+        const rec = state.recipeCache.get(state.currentDetailId);
+        if (rec) renderRecipeDetailContent(rec);
+      }
+      return;
+    }
+
+    const shareBtn = e.target.closest("[data-detail-share]");
+    if (shareBtn) {
+      const id = shareBtn.dataset.detailShare;
+      const rec = state.recipeCache.get(id);
+      if (!rec) return;
+      const shareUrl = `${window.location.origin}${window.location.pathname}#recipe/${encodeURIComponent(
+        id
+      )}`;
+      const mains = (rec.mainIngredients || [])
+        .map((m) => `${m.name}${m.amount ? ` ${m.amount}` : ""}`)
+        .join("、");
+      const shareText = `🦭 阿咩豹推荐菜谱：${rec.title}${
+        mains ? `\n主料：${mains}` : ""
+      }\n直达链接：${shareUrl}`;
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(shareText);
+          showToast("🔗 已复制菜谱分享链接与用料摘要");
+        } else {
+          showToast(shareUrl);
+        }
+      } catch {
+        showToast(shareUrl);
+      }
+      return;
+    }
+
+    const timerBtn = e.target.closest("[data-start-timer]");
+    if (timerBtn) {
+      e.stopPropagation();
+      const seconds = Number(timerBtn.dataset.startTimer);
+      const label = timerBtn.dataset.timerLabel || "倒计时";
+      const rec = state.recipeCache.get(state.currentDetailId);
+      cookingTimers.addTimer({
+        recipeId: state.currentDetailId || "",
+        recipeTitle: rec?.title || "做菜中",
+        label,
+        seconds
+      });
+      showToast(`⏱️ 已开启倒计时：${label}`);
+      return;
+    }
+
+    const resetStepsBtn = e.target.closest("[data-reset-steps]");
+    if (resetStepsBtn) {
+      const id = resetStepsBtn.dataset.resetSteps;
+      clearDoneSteps(id);
+      const rec = state.recipeCache.get(id);
+      if (rec) renderRecipeDetailContent(rec);
       return;
     }
 
@@ -3472,8 +4431,9 @@ function bindEvents() {
         srcSearchInput.value = item.name;
         srcClearSearchBtn.classList.remove("hidden");
         state.sourcingFilter = "all";
-        renderSourcingView();
+        state.sourcingViewMode = "card";
         switchDesktopTab("sourcing");
+        renderAll();
         showToast(
           `📍 ${item.name}：${[item.channel, item.shopOrBrand].filter(Boolean).join(" · ")}`
         );
@@ -3501,6 +4461,7 @@ function bindEvents() {
       try {
         const res = await api.deleteRecipe(id);
         state.recipeCache.delete(id);
+        clearDoneSteps(id);
         if (res.index) state.index = res.index;
         if (res.wishlist) state.wishlist = res.wishlist;
         persistLocalSnapshot();
@@ -3525,21 +4486,22 @@ function bindEvents() {
       return;
     }
     const stepItem = e.target.closest("[data-toggle-step]");
-    if (stepItem) {
+    if (stepItem && state.currentDetailId) {
       const idx = Number(stepItem.dataset.toggleStep);
-      if (state.detailStepDone.has(idx)) state.detailStepDone.delete(idx);
-      else state.detailStepDone.add(idx);
-      stepItem.classList.toggle("done", state.detailStepDone.has(idx));
+      const nextSet = toggleDoneStep(state.currentDetailId, idx);
+      stepItem.classList.toggle("done", nextSet.has(idx));
+      const rec = state.recipeCache.get(state.currentDetailId);
+      if (rec) {
+        renderRecipeDetailContent(rec);
+      }
     }
   });
 
-  document.getElementById("photo-preview-area").addEventListener("click", () => {
-    document.getElementById("recipe-photo-input").click();
-  });
-
-  document.getElementById("recipe-photo-input").addEventListener("change", async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  async function handleRecipePhotoFile(file) {
+    if (!file || !file.type.startsWith("image/")) {
+      showToast("请选择有效的图片文件哦～");
+      return;
+    }
     const sizeInfo = document.getElementById("photo-size-info");
     sizeInfo.textContent = "正在压缩图片…";
     try {
@@ -3549,12 +4511,103 @@ function bindEvents() {
       state.editor.removeImage = false;
       state.editor.dirty = true;
       renderEditorPhotoPreview(compressed.dataUrl);
-      sizeInfo.textContent = `已优化：${formatBytes(compressed.originalBytes)} → ${formatBytes(
-        compressed.compressedBytes
-      )}`;
+      sizeInfo.textContent = `已优化 (${compressed.ext.toUpperCase()})：${formatBytes(
+        compressed.originalBytes
+      )} → ${formatBytes(compressed.compressedBytes)}`;
     } catch (err) {
       sizeInfo.textContent = err.message;
     }
+  }
+
+  const photoArea = document.getElementById("photo-preview-area");
+  photoArea.addEventListener("click", () => {
+    document.getElementById("recipe-photo-input").click();
+  });
+  photoArea.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    photoArea.classList.add("drag-over");
+  });
+  photoArea.addEventListener("dragleave", () => {
+    photoArea.classList.remove("drag-over");
+  });
+  photoArea.addEventListener("drop", (e) => {
+    e.preventDefault();
+    photoArea.classList.remove("drag-over");
+    const file = e.dataTransfer?.files?.[0];
+    if (file) handleRecipePhotoFile(file);
+  });
+
+  document.addEventListener("paste", (e) => {
+    const editorModal = document.getElementById("recipe-editor-modal");
+    if (!editorModal || editorModal.classList.contains("hidden")) return;
+    const items = Array.from(e.clipboardData?.items || []);
+    const imgItem = items.find((it) => it.kind === "file" && it.type.startsWith("image/"));
+    if (imgItem) {
+      const file = imgItem.getAsFile();
+      if (file) {
+        e.preventDefault();
+        handleRecipePhotoFile(file);
+        showToast("📷 已粘贴剪贴板图片并自动压缩");
+      }
+    }
+  });
+
+  document.getElementById("recipe-photo-input").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (file) await handleRecipePhotoFile(file);
+  });
+
+  document.getElementById("toggle-smart-recipe-paste").addEventListener("click", (e) => {
+    const box = document.getElementById("smart-recipe-paste-box");
+    const willShow = box.classList.contains("hidden");
+    box.classList.toggle("hidden", !willShow);
+    e.currentTarget.textContent = willShow ? "收起" : "展开粘贴";
+  });
+
+  document.getElementById("apply-smart-recipe-paste").addEventListener("click", () => {
+    const textarea = document.getElementById("smart-recipe-paste-textarea");
+    const raw = textarea.value.trim();
+    if (!raw) {
+      showToast("先贴一段菜谱文字再拆解哦～");
+      return;
+    }
+    const parsed = parseFullRecipeText(raw);
+    const titleInput = document.getElementById("editor-title");
+    if (parsed.title && !titleInput.value.trim()) {
+      titleInput.value = parsed.title;
+    }
+    if (parsed.mainIngredients.length > 0) {
+      const existingMains = state.editor.mainIngredients.filter(
+        (i) => i.name.trim() || i.amount.trim()
+      );
+      state.editor.mainIngredients = [...existingMains, ...parsed.mainIngredients];
+      renderEditorIngredients("main");
+    }
+    if (parsed.seasonings.length > 0) {
+      const existingSeas = state.editor.seasonings.filter(
+        (i) => i.name.trim() || i.amount.trim()
+      );
+      state.editor.seasonings = [...existingSeas, ...parsed.seasonings];
+      renderEditorIngredients("seasoning");
+    }
+    if (parsed.steps.length > 0) {
+      const existingSteps = state.editor.steps.filter((s) => s.trim());
+      state.editor.steps = [...existingSteps, ...parsed.steps];
+      renderEditorSteps();
+    }
+    if (parsed.tips) {
+      const tipsInput = document.getElementById("editor-tips");
+      tipsInput.value = tipsInput.value.trim()
+        ? `${tipsInput.value.trim()}\n${parsed.tips}`
+        : parsed.tips;
+    }
+    state.editor.dirty = true;
+    textarea.value = "";
+    document.getElementById("smart-recipe-paste-box").classList.add("hidden");
+    document.getElementById("toggle-smart-recipe-paste").textContent = "展开粘贴";
+    showToast(
+      `✨ 已识别 ${parsed.mainIngredients.length} 项主料、${parsed.seasonings.length} 项调料、${parsed.steps.length} 步做法`
+    );
   });
 
   document.getElementById("remove-photo-btn").addEventListener("click", () => {
@@ -3830,7 +4883,11 @@ function bindEvents() {
     btn.disabled = true;
     btn.textContent = "打包备份中…";
     try {
-      const data = await api.exportBackup(true);
+      const data = await api.exportFullBackupSmart(true, ({ loaded, total }) => {
+        if (total > 0) {
+          btn.textContent = `打包中 (${loaded}/${total})…`;
+        }
+      });
       const blob = new Blob([JSON.stringify(data, null, 2)], {
         type: "application/json"
       });
@@ -3872,35 +4929,76 @@ function bindEvents() {
       return;
     }
 
+    state.pendingBackupImport = parsed;
     const srcCount = Array.isArray(parsed.sourcing?.items) ? parsed.sourcing.items.length : 0;
     const frgCount = Array.isArray(parsed.fridge?.items) ? parsed.fridge.items.length : 0;
-    const imgCount = parsed.images && typeof parsed.images === "object" ? Object.keys(parsed.images).length : 0;
-    const confirmed = window.confirm(
-      `检测到备份包含 ${parsed.recipes.length} 道菜谱、${imgCount} 张照片、${srcCount} 条买菜好物、${frgCount} 样冰箱食材。\n点击「确定」将合并导入（保留现有数据并补充/更新备份内容）。`
-    );
-    if (!confirmed) return;
+    const imgCount =
+      parsed.images && typeof parsed.images === "object" ? Object.keys(parsed.images).length : 0;
 
-    const btn = document.getElementById("import-backup-btn");
+    document.getElementById("import-backup-summary").innerHTML = `
+      检测到备份文件包含：<strong>${parsed.recipes.length}</strong> 道菜谱、<strong>${imgCount}</strong> 张照片、<strong>${srcCount}</strong> 条买菜好物、<strong>${frgCount}</strong> 样冰箱食材。
+    `;
+    const mergeRadio = document.querySelector('input[name="import-strategy"][value="merge"]');
+    if (mergeRadio) mergeRadio.checked = true;
+    const progressEl = document.getElementById("import-backup-progress");
+    if (progressEl) {
+      progressEl.textContent = "";
+      progressEl.classList.add("hidden");
+    }
+    openModal("import-backup-modal");
+  });
+
+  document.getElementById("import-backup-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const parsed = state.pendingBackupImport;
+    if (!parsed) return;
+    const strategyEl = document.querySelector('input[name="import-strategy"]:checked');
+    const strategy = strategyEl?.value === "replace" ? "replace" : "merge";
+
+    if (strategy === "replace") {
+      if (
+        !window.confirm(
+          "⚠️ 全量覆盖将先清空当前的所有菜谱、好物渠道与冰箱记录，完全还原为备份文件内容，确定继续吗？"
+        )
+      ) {
+        return;
+      }
+    }
+
+    const btn = document.getElementById("confirm-import-backup-btn");
+    const progressEl = document.getElementById("import-backup-progress");
     btn.disabled = true;
     btn.textContent = "恢复中…";
+    progressEl.classList.remove("hidden");
+    progressEl.textContent = "正在准备导入数据…";
+
     try {
-      const res = await api.importBackup(parsed, "merge");
+      const res = await api.importFullBackupSmart(
+        parsed,
+        strategy,
+        ({ imported, total, batch, totalBatches }) => {
+          progressEl.textContent = `正在同步第 ${batch}/${totalBatches} 批（已完成 ${imported}/${total} 道菜谱）…`;
+        }
+      );
       if (res.index) state.index = res.index;
       if (res.wishlist) state.wishlist = res.wishlist;
       if (res.sourcing) state.sourcing = res.sourcing;
       if (res.fridge) state.fridge = res.fridge;
+      state.pendingBackupImport = null;
       state.recipeCache.clear();
       persistLocalSnapshot();
+      closeModal("import-backup-modal");
       renderAll();
       renderSettingsModal();
       showToast(
         `恢复成功！导入 ${res.importedRecipes || 0} 道菜谱、${res.importedImages || 0} 张照片`
       );
     } catch (err) {
+      progressEl.textContent = `导入失败：${err.message}`;
       showToast(err.message);
     } finally {
       btn.disabled = false;
-      btn.textContent = "📥 导入恢复备份";
+      btn.textContent = "确认开始导入";
     }
   });
 
@@ -3936,16 +5034,7 @@ function bindEvents() {
 
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
-    const modalOrder = [
-      "cook-deduct-modal",
-      "fridge-consume-modal",
-      "fridge-editor-modal",
-      "sourcing-editor-modal",
-      "recipe-editor-modal",
-      "settings-modal",
-      "recipe-detail-modal"
-    ];
-    for (const id of modalOrder) {
+    for (const id of MODAL_STACK_ORDER) {
       const el = document.getElementById(id);
       if (el && !el.classList.contains("hidden")) {
         attemptCloseModal(id);
@@ -3954,15 +5043,36 @@ function bindEvents() {
     }
   });
 
+  window.addEventListener("popstate", () => {
+    for (const id of MODAL_STACK_ORDER) {
+      const el = document.getElementById(id);
+      if (el && !el.classList.contains("hidden")) {
+        handlingPopState = true;
+        const closed = attemptCloseModal(id);
+        handlingPopState = false;
+        if (!closed) {
+          try {
+            history.pushState({ ameibaoModal: id }, "", window.location.href);
+          } catch {
+            // ignore
+          }
+        }
+        return;
+      }
+    }
+    handleDeepLinkFromHash();
+  });
+
+  window.addEventListener("resize", () => {
+    flushDirtyVisibleViews();
+  });
+
   document.addEventListener("visibilitychange", async () => {
     if (document.visibilityState === "visible") {
-      if (
-        state.wakeLock.wanted &&
-        !state.wakeLock.active &&
-        !document.getElementById("recipe-detail-modal")?.classList.contains("hidden")
-      ) {
-        acquireWakeLock();
-      }
+      const detailOpen = !document
+        .getElementById("recipe-detail-modal")
+        ?.classList.contains("hidden");
+      await wakeLockCtrl.restoreIfNeeded(detailOpen);
       await maybeSilentRefresh();
     }
   });

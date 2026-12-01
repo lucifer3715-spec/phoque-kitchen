@@ -64,6 +64,12 @@ function checkEnvConfig(env, injectedStore) {
   };
 }
 
+function isValidBase64String(str) {
+  if (typeof str !== "string" || str.length === 0) return false;
+  const clean = str.replace(/\s+/g, "");
+  return clean.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(clean);
+}
+
 function verifySameOriginCsrf(request, url, method) {
   if (method !== "POST" && method !== "PUT" && method !== "DELETE") {
     return null;
@@ -267,8 +273,13 @@ export async function handleApiRequest(context, injectedStore = null) {
       if (!body || !String(body.title || "").trim()) {
         return jsonResponse({ ok: false, error: "请先写上菜名哦" }, 400);
       }
-      if (body.imageBase64 && body.imageBase64.length > 3_500_000) {
-        return jsonResponse({ ok: false, error: "图片太大啦，请压缩后再上传" }, 400);
+      if (body.imageBase64 !== undefined && body.imageBase64 !== null && body.imageBase64 !== "") {
+        if (!isValidBase64String(body.imageBase64)) {
+          return jsonResponse({ ok: false, error: "图片编码格式无效" }, 400);
+        }
+        if (body.imageBase64.length > 3_500_000) {
+          return jsonResponse({ ok: false, error: "图片太大啦，请压缩后再上传" }, 400);
+        }
       }
       const res = await store.saveRecipe({ ...body, id: undefined });
       return jsonResponse({ ok: true, ...res }, 201);
@@ -284,8 +295,13 @@ export async function handleApiRequest(context, injectedStore = null) {
         if (!body || !String(body.title || "").trim()) {
           return jsonResponse({ ok: false, error: "请先写上菜名哦" }, 400);
         }
-        if (body.imageBase64 && body.imageBase64.length > 3_500_000) {
-          return jsonResponse({ ok: false, error: "图片太大啦，请压缩后再上传" }, 400);
+        if (body.imageBase64 !== undefined && body.imageBase64 !== null && body.imageBase64 !== "") {
+          if (!isValidBase64String(body.imageBase64)) {
+            return jsonResponse({ ok: false, error: "图片编码格式无效" }, 400);
+          }
+          if (body.imageBase64.length > 3_500_000) {
+            return jsonResponse({ ok: false, error: "图片太大啦，请压缩后再上传" }, 400);
+          }
         }
         const res = await store.saveRecipe({ ...body, id });
         return jsonResponse({ ok: true, ...res });
@@ -438,6 +454,12 @@ export async function handleApiRequest(context, injectedStore = null) {
       return jsonResponse({ ok: true, ...res }, 201);
     }
 
+    if (method === "POST" && pathname === "/api/fridge/items-batch") {
+      const body = await readJsonBody(request);
+      const res = await store.saveFridgeItemsBatch(body?.items);
+      return jsonResponse({ ok: true, ...res }, 201);
+    }
+
     const fridgeItemMatch = pathname.match(/^\/api\/fridge\/items\/([^/]+)$/);
     if (fridgeItemMatch) {
       const id = decodeURIComponent(fridgeItemMatch[1]);
@@ -492,7 +514,11 @@ export async function handleApiRequest(context, injectedStore = null) {
 
     if (method === "GET" && pathname === "/api/export") {
       const includeImages = url.searchParams.get("includeImages") !== "0";
-      const backup = await store.exportBackup({ includeImages });
+      const rawOffset = url.searchParams.get("offset");
+      const rawLimit = url.searchParams.get("limit");
+      const offset = rawOffset !== null ? Number(rawOffset) : null;
+      const limit = rawLimit !== null ? Number(rawLimit) : null;
+      const backup = await store.exportBackup({ includeImages, offset, limit });
       return jsonResponse({ ok: true, ...backup });
     }
 

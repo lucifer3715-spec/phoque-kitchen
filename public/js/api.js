@@ -50,6 +50,10 @@ export function clearOfflineData() {
 export function buildImageUrl(imagePath) {
   if (!imagePath) return "";
   const qs = new URLSearchParams({ path: imagePath });
+  const token = getStoredToken();
+  if (token) {
+    qs.set("t", token);
+  }
   return `/api/image?${qs.toString()}`;
 }
 
@@ -191,6 +195,12 @@ export const api = {
       body: payload
     });
   },
+  createFridgeItemsBatch(items) {
+    return apiRequest("/api/fridge/items-batch", {
+      method: "POST",
+      body: { items }
+    });
+  },
   updateFridgeItem(id, payload) {
     return apiRequest(`/api/fridge/items/${encodeURIComponent(id)}`, {
       method: "PUT",
@@ -231,11 +241,162 @@ export const api = {
   exportBackup(includeImages = true) {
     return apiRequest(`/api/export?includeImages=${includeImages ? "1" : "0"}`);
   },
+  exportBackupPage({ includeImages = true, offset = 0, limit = 18 } = {}) {
+    const qs = new URLSearchParams({
+      includeImages: includeImages ? "1" : "0",
+      offset: String(offset),
+      limit: String(limit)
+    });
+    return apiRequest(`/api/export?${qs.toString()}`);
+  },
+  async exportFullBackupSmart(includeImages = true, onProgress = null) {
+    const pageLimit = 18;
+    const first = await this.exportBackupPage({
+      includeImages,
+      offset: 0,
+      limit: pageLimit
+    });
+    const total = Number.isFinite(first.totalRecipes)
+      ? first.totalRecipes
+      : (first.recipes || []).length;
+    const recipes = [...(first.recipes || [])];
+    const images = { ...(first.images || {}) };
+    if (typeof onProgress === "function") {
+      onProgress({ loaded: recipes.length, total });
+    }
+
+    let offset = pageLimit;
+    let hasMore = Boolean(first.hasMore);
+    while (hasMore) {
+      const page = await this.exportBackupPage({
+        includeImages,
+        offset,
+        limit: pageLimit
+      });
+      for (const r of page.recipes || []) {
+        recipes.push(r);
+      }
+      if (page.images && typeof page.images === "object") {
+        Object.assign(images, page.images);
+      }
+      offset += pageLimit;
+      hasMore = Boolean(page.hasMore);
+      if (typeof onProgress === "function") {
+        onProgress({ loaded: recipes.length, total });
+      }
+    }
+
+    return {
+      version: 2,
+      exportedAt: first.exportedAt || new Date().toISOString(),
+      tags: first.tags || [],
+      recipes,
+      wishlist: first.wishlist,
+      sourcing: first.sourcing,
+      fridge: first.fridge,
+      images
+    };
+  },
   importBackup(backup, strategy = "merge") {
     return apiRequest("/api/import", {
       method: "POST",
       body: { backup, strategy }
     });
+  },
+  async importFullBackupSmart(backup, strategy = "merge", onProgress = null) {
+    const recipes = Array.isArray(backup?.recipes) ? backup.recipes : [];
+    const allImages =
+      backup?.images && typeof backup.images === "object" ? backup.images : {};
+
+    const totalImageBytes = Object.values(allImages).reduce(
+      (sum, entry) => sum + (typeof entry?.base64 === "string" ? entry.base64.length : 0),
+      0
+    );
+
+    if (recipes.length <= 18 && totalImageBytes <= 5_000_000) {
+      if (typeof onProgress === "function") {
+        onProgress({ imported: 0, total: recipes.length, batch: 1, totalBatches: 1 });
+      }
+      const res = await this.importBackup(backup, strategy);
+      if (typeof onProgress === "function") {
+        onProgress({
+          imported: recipes.length,
+          total: recipes.length,
+          batch: 1,
+          totalBatches: 1
+        });
+      }
+      return res;
+    }
+
+    const batches = [];
+    let currentRecipes = [];
+    let currentImages = {};
+    let currentImgBytes = 0;
+
+    for (const rec of recipes) {
+      const imgPath = rec?.imagePath;
+      const imgEntry = imgPath && !currentImages[imgPath] ? allImages[imgPath] : null;
+      const imgBytes = typeof imgEntry?.base64 === "string" ? imgEntry.base64.length : 0;
+
+      if (
+        currentRecipes.length > 0 &&
+        (currentRecipes.length >= 18 || currentImgBytes + imgBytes > 5_000_000)
+      ) {
+        batches.push({ recipes: currentRecipes, images: currentImages });
+        currentRecipes = [];
+        currentImages = {};
+        currentImgBytes = 0;
+      }
+
+      currentRecipes.push(rec);
+      if (imgPath && imgEntry) {
+        currentImages[imgPath] = imgEntry;
+        currentImgBytes += imgBytes;
+      }
+    }
+    if (currentRecipes.length > 0 || batches.length === 0) {
+      batches.push({ recipes: currentRecipes, images: currentImages });
+    }
+
+    let importedRecipes = 0;
+    let importedImages = 0;
+    let lastRes = null;
+    let importedSoFar = 0;
+
+    for (let i = 0; i < batches.length; i += 1) {
+      const batch = batches[i];
+      const isFirst = i === 0;
+      const isLast = i === batches.length - 1;
+      const chunkPayload = {
+        version: backup.version || 2,
+        tags: isFirst ? backup.tags || [] : [],
+        recipes: batch.recipes,
+        images: batch.images,
+        ...(isFirst && backup.sourcing !== undefined ? { sourcing: backup.sourcing } : {}),
+        ...(isFirst && backup.fridge !== undefined ? { fridge: backup.fridge } : {}),
+        ...(isLast && backup.wishlist !== undefined ? { wishlist: backup.wishlist } : {})
+      };
+      const chunkStrategy = isFirst ? strategy : "merge";
+      lastRes = await this.importBackup(chunkPayload, chunkStrategy);
+      importedRecipes += lastRes.importedRecipes || 0;
+      importedImages += lastRes.importedImages || 0;
+      importedSoFar += batch.recipes.length;
+      if (typeof onProgress === "function") {
+        onProgress({
+          imported: importedSoFar,
+          total: recipes.length,
+          batch: i + 1,
+          totalBatches: batches.length
+        });
+      }
+    }
+
+    return {
+      ...lastRes,
+      importedRecipes,
+      importedImages
+    };
   }
 };
 
@@ -302,15 +463,29 @@ export async function compressImageFile(file, { maxDim = 1200, quality = 0.82 } 
     ctx.fillRect(0, 0, dstW, dstH);
     ctx.drawImage(img, 0, 0, dstW, dstH);
 
-    let blob = await canvasToBlob(canvas, "image/jpeg", quality);
+    let blob = await canvasToBlob(canvas, "image/webp", quality).catch(() => null);
+    let ext = "jpg";
+    if (blob && blob.type === "image/webp") {
+      ext = "webp";
+    } else {
+      blob = await canvasToBlob(canvas, "image/jpeg", quality);
+      ext = "jpg";
+    }
     if (blob.size > 380 * 1024) {
-      blob = await canvasToBlob(canvas, "image/jpeg", 0.72);
+      const targetMime = ext === "webp" ? "image/webp" : "image/jpeg";
+      const retried = await canvasToBlob(canvas, targetMime, 0.72).catch(() => null);
+      if (retried && (targetMime !== "image/webp" || retried.type === "image/webp")) {
+        blob = retried;
+      } else {
+        blob = await canvasToBlob(canvas, "image/jpeg", 0.72);
+        ext = "jpg";
+      }
     }
     const { dataUrl, base64 } = await blobToBase64(blob);
     return {
       base64,
       dataUrl,
-      ext: "jpg",
+      ext,
       originalBytes: file.size,
       compressedBytes: blob.size,
       width: dstW,

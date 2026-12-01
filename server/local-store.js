@@ -7,6 +7,22 @@ async function ensureDir(dirPath) {
   await fs.mkdir(dirPath, { recursive: true });
 }
 
+async function renameWithRetry(tmpPath, filePath, retries = 3) {
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    try {
+      await fs.rename(tmpPath, filePath);
+      return;
+    } catch (err) {
+      const retryable =
+        err && (err.code === "EPERM" || err.code === "EACCES" || err.code === "EBUSY");
+      if (!retryable || attempt === retries) {
+        throw err;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25 * (attempt + 1)));
+    }
+  }
+}
+
 async function writeFileAtomic(filePath, data) {
   await ensureDir(path.dirname(filePath));
   const suffix = `${process.pid}.${Date.now()}_${Math.random().toString(36).slice(2, 6)}.tmp`;
@@ -17,7 +33,7 @@ async function writeFileAtomic(filePath, data) {
     } else {
       await fs.writeFile(tmpPath, data);
     }
-    await fs.rename(tmpPath, filePath);
+    await renameWithRetry(tmpPath, filePath);
   } catch (err) {
     await fs.unlink(tmpPath).catch(() => {});
     throw err;
@@ -120,15 +136,23 @@ export function createLocalStore(rootDir) {
           readJson: (relPath) => readJsonSafe(resolveSafe(relPath))
         };
         const { changes, responseData } = await buildChangesFn(tx);
+        const writes = [];
+        const deletes = [];
         for (const change of changes || []) {
+          if (change.delete) deletes.push(change);
+          else writes.push(change);
+        }
+        for (const change of writes) {
           const target = resolveSafe(change.path);
-          if (change.delete) {
-            await unlinkSafe(target);
-          } else if (change.contentBase64 !== undefined) {
+          if (change.contentBase64 !== undefined) {
             await writeFileAtomic(target, Buffer.from(change.contentBase64, "base64"));
           } else if (change.contentUtf8 !== undefined) {
             await writeFileAtomic(target, change.contentUtf8);
           }
+        }
+        for (const change of deletes) {
+          const target = resolveSafe(change.path);
+          await unlinkSafe(target);
         }
         return responseData;
       });

@@ -1,4 +1,27 @@
 import { bytesToBase64 } from "./auth.js";
+import {
+  CHINESE_NUM_MAP,
+  FOOD_GROUPS,
+  INGREDIENT_SYNONYMS,
+  WEIGHT_UNIT_FACTORS,
+  buildPantryKey,
+  canonicalizeIngredientName,
+  getDefaultFreshDays,
+  inferFoodGroup,
+  parseWeightToGrams
+} from "../public/js/domain-shared.js";
+
+export {
+  CHINESE_NUM_MAP,
+  FOOD_GROUPS,
+  INGREDIENT_SYNONYMS,
+  WEIGHT_UNIT_FACTORS,
+  buildPantryKey,
+  canonicalizeIngredientName,
+  getDefaultFreshDays,
+  inferFoodGroup,
+  parseWeightToGrams
+};
 
 export const DEFAULT_TAGS = [
   { name: "拿手菜", emoji: "⭐", color: "gold" },
@@ -10,28 +33,6 @@ export const DEFAULT_TAGS = [
   { name: "主食面点", emoji: "🍜", color: "wheat" },
   { name: "甜点小食", emoji: "🍮", color: "coral" }
 ];
-
-const INGREDIENT_SYNONYMS = new Map([
-  ["西红柿", "番茄"],
-  ["马铃薯", "土豆"],
-  ["洋芋", "土豆"],
-  ["蒜", "大蒜"],
-  ["蒜瓣", "大蒜"],
-  ["蒜末", "大蒜"],
-  ["蒜蓉", "大蒜"],
-  ["独头蒜", "大蒜"],
-  ["葱", "小葱"],
-  ["葱花", "小葱"],
-  ["香葱", "小葱"],
-  ["姜", "生姜"],
-  ["老姜", "生姜"],
-  ["生姜片", "生姜"],
-  ["姜片", "生姜"],
-  ["姜丝", "生姜"],
-  ["姜末", "生姜"],
-  ["红甜椒粉", "匈牙利红甜椒粉"],
-  ["甜椒粉", "匈牙利红甜椒粉"]
-]);
 
 export function createHttpError(message, status = 400) {
   const err = new Error(message);
@@ -45,17 +46,6 @@ export function isValidEntityId(id) {
 
 export function isValidImagePath(filePath) {
   return /^data\/images\/[a-zA-Z0-9_.-]+$/.test(String(filePath || "")) && !filePath.includes("..");
-}
-
-export function canonicalizeIngredientName(rawName) {
-  const norm = String(rawName || "").trim().toLowerCase();
-  if (!norm) return "";
-  return INGREDIENT_SYNONYMS.get(norm) || norm;
-}
-
-export function buildPantryKey(kind, rawName) {
-  const prefix = kind === "main" ? "main" : "sea";
-  return `${prefix}:${canonicalizeIngredientName(rawName)}`;
 }
 
 export function createEmptyIndex() {
@@ -85,163 +75,6 @@ export function createEmptySourcing() {
     updatedAt: new Date().toISOString(),
     items: []
   };
-}
-
-export const FOOD_GROUPS = {
-  red_meat: { label: "猪牛羊红肉", emoji: "🥩" },
-  poultry_egg: { label: "禽肉蛋类", emoji: "🍗" },
-  seafood: { label: "水产海鲜", emoji: "🐟" },
-  veg_fungi: { label: "蔬菜菌菇", emoji: "🥬" },
-  fruit: { label: "时令水果", emoji: "🍎" },
-  soy_dairy: { label: "豆奶制品", emoji: "🫘" },
-  staple: { label: "主食碳水", emoji: "🍚" },
-  cooked_dish: { label: "卤味熟食", emoji: "🍱" },
-  other: { label: "其他干货", emoji: "🧂" }
-};
-
-const CHINESE_NUM_MAP = {
-  半: 0.5,
-  一: 1,
-  二: 2,
-  两: 2,
-  三: 3,
-  四: 4,
-  五: 5,
-  六: 6,
-  七: 7,
-  八: 8,
-  九: 9,
-  十: 10
-};
-
-const WEIGHT_UNIT_FACTORS = {
-  g: 1,
-  克: 1,
-  kg: 1000,
-  千克: 1000,
-  公斤: 1000,
-  斤: 500,
-  两: 50,
-  mg: 0.001
-};
-
-function parseChineseOrArabicNumber(raw) {
-  const s = String(raw || "").trim();
-  if (!s) return null;
-  if (/^\d+(?:\.\d+)?$/.test(s)) {
-    const val = Number(s);
-    return Number.isFinite(val) ? val : null;
-  }
-  if (s in CHINESE_NUM_MAP) return CHINESE_NUM_MAP[s];
-  if (s.startsWith("十") && s.length === 2 && s[1] in CHINESE_NUM_MAP) {
-    return 10 + CHINESE_NUM_MAP[s[1]];
-  }
-  if (s.length === 2 && s[1] === "十" && s[0] in CHINESE_NUM_MAP) {
-    return CHINESE_NUM_MAP[s[0]] * 10;
-  }
-  return null;
-}
-
-export function inferFoodGroup(name, prepType = "raw") {
-  const s = String(name || "").trim().toLowerCase();
-  if (!s) return prepType === "cooked" ? "cooked_dish" : "other";
-  if (/牛|猪|羊|排骨|五花|肥牛|里脊|肉末|肉糜|培根|火腿|香肠/.test(s)) {
-    return "red_meat";
-  }
-  if (/鸡|鸭|鹅|鸽|蛋|翅|腿/.test(s) && !s.includes("茄")) {
-    return "poultry_egg";
-  }
-  if (
-    /鱼|虾|蟹|蛤|蚝|鱿|参|海带|紫菜|三文鱼|鳕鱼|带鱼/.test(s) ||
-    (/贝/.test(s) && !/贝贝/.test(s))
-  ) {
-    return "seafood";
-  }
-  if (/奶|芝士|奶酪|黄油|豆腐|豆干|千张|腐竹|豆浆|纳豆/.test(s)) {
-    return "soy_dairy";
-  }
-  if (
-    /苹果|梨|桃|莓|柑|橘|橙|蕉|瓜|葡萄|柠檬|蓝莓|果/.test(s) &&
-    !/南瓜|冬瓜|黄瓜|苦瓜|丝瓜|西葫芦|果仁|坚果|腰果|开心果/.test(s)
-  ) {
-    return "fruit";
-  }
-  if (
-    /米|面|粉|饺|馒头|吐司|面包|年糕|汤圆|燕麦|玉米|红薯|紫薯/.test(s) ||
-    (/包/.test(s) && !/包菜/.test(s))
-  ) {
-    return "staple";
-  }
-  const vegCheck = s.replace(/凉菜|剩菜|预制菜|卤菜|下酒菜/g, "");
-  if (/菜|菇|笋|豆角|荷兰豆|豌豆|毛豆|番茄|西红柿|土豆|马铃薯|洋葱|胡萝卜|萝卜|茄子|椒|蒜|姜|葱|南瓜|冬瓜|黄瓜|丝瓜|苦瓜|西葫芦|芦笋|秋葵|莲藕|山药|芋头|木耳|银耳/.test(vegCheck)) {
-    return "veg_fungi";
-  }
-  return prepType === "cooked" ? "cooked_dish" : "other";
-}
-
-export function parseWeightToGrams(input) {
-  if (input === null || input === undefined) return null;
-  if (typeof input === "number") {
-    return Number.isFinite(input) && input > 0 ? Math.round(input * 10) / 10 : null;
-  }
-  const raw = String(input).trim().replace(/\s+/g, "");
-  if (!raw) return null;
-  if (raw === "半斤") return 250;
-
-  const halfJinMatch = raw.match(/^(\d+(?:\.\d+)?|[一二两三四五六七八九十]+)斤半$/);
-  if (halfJinMatch) {
-    const baseNum = parseChineseOrArabicNumber(halfJinMatch[1]);
-    if (baseNum !== null && baseNum >= 0) {
-      const val = Math.round((baseNum * 500 + 250) * 10) / 10;
-      return val > 0 ? val : null;
-    }
-  }
-
-  const m = raw.match(
-    /^(\d+(?:\.\d+)?|半|[一二两三四五六七八九十]+)\s*(g|克|kg|千克|公斤|斤|两|mg)?$/i
-  );
-  if (!m) return null;
-  const numStr = m[1];
-  const unit = m[2] ? m[2].toLowerCase() : "";
-  if (!unit && !/^\d+(?:\.\d+)?$/.test(numStr)) {
-    return null;
-  }
-  const numVal = parseChineseOrArabicNumber(numStr);
-  if (numVal === null || numVal <= 0) return null;
-  const factor = unit ? WEIGHT_UNIT_FACTORS[unit] : 1;
-  if (!factor) return null;
-  const grams = Math.round(numVal * factor * 10) / 10;
-  return grams > 0 ? grams : null;
-}
-
-export function getDefaultFreshDays(zone, foodGroup, prepType, name = "") {
-  const s = String(name || "").trim().toLowerCase();
-  if (zone === "freezer") {
-    if (prepType === "cooked") return 45;
-    if (foodGroup === "seafood") return 60;
-    if (foodGroup === "red_meat" || foodGroup === "poultry_egg") return 90;
-    if (foodGroup === "staple") return 45;
-    return 60;
-  }
-  if (zone === "pantry") {
-    if (foodGroup === "veg_fungi") return 21;
-    if (foodGroup === "fruit") return 7;
-    return 120;
-  }
-  if (prepType === "cooked") return 4;
-  if (foodGroup === "seafood") return 2;
-  if (foodGroup === "red_meat") return 3;
-  if (foodGroup === "poultry_egg") return /蛋/.test(s) ? 21 : 3;
-  if (foodGroup === "veg_fungi") {
-    return /萝卜|土豆|马铃薯|南瓜|洋葱|白菜|包菜|卷心菜|冬瓜|西葫芦|番茄|西红柿|椒|莲藕|山药/.test(s)
-      ? 7
-      : 5;
-  }
-  if (foodGroup === "soy_dairy") {
-    return /豆腐|豆干|千张|豆浆/.test(s) ? 4 : 7;
-  }
-  if (foodGroup === "fruit") return 6;
-  return 7;
 }
 
 export function createEmptyFridge() {
@@ -332,6 +165,43 @@ export function normalizeFridgeLog(raw, now = new Date().toISOString()) {
   };
 }
 
+function normalizeArchivedStats(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const byGroup = {};
+  if (raw.byGroup && typeof raw.byGroup === "object") {
+    for (const [k, v] of Object.entries(raw.byGroup)) {
+      const gKey = FOOD_GROUPS[k] ? k : "other";
+      const count = Number(v?.count);
+      const grams = Number(v?.grams);
+      if ((Number.isFinite(count) && count > 0) || (Number.isFinite(grams) && grams > 0)) {
+        if (!byGroup[gKey]) byGroup[gKey] = { count: 0, grams: 0 };
+        if (Number.isFinite(count) && count > 0) byGroup[gKey].count += Math.round(count);
+        if (Number.isFinite(grams) && grams > 0) {
+          byGroup[gKey].grams = Math.round((byGroup[gKey].grams + grams) * 10) / 10;
+        }
+      }
+    }
+  }
+  const eatCount =
+    Number.isFinite(raw.eatCount) && raw.eatCount > 0 ? Math.round(raw.eatCount) : 0;
+  const eatGrams =
+    Number.isFinite(raw.eatGrams) && raw.eatGrams > 0
+      ? Math.round(raw.eatGrams * 10) / 10
+      : 0;
+  const discardCount =
+    Number.isFinite(raw.discardCount) && raw.discardCount > 0
+      ? Math.round(raw.discardCount)
+      : 0;
+  const discardGrams =
+    Number.isFinite(raw.discardGrams) && raw.discardGrams > 0
+      ? Math.round(raw.discardGrams * 10) / 10
+      : 0;
+  if (eatCount === 0 && eatGrams === 0 && discardCount === 0 && discardGrams === 0) {
+    return null;
+  }
+  return { eatCount, eatGrams, discardCount, discardGrams, byGroup };
+}
+
 export function normalizeFridge(raw) {
   const base = createEmptyFridge();
   if (!raw || typeof raw !== "object") return base;
@@ -352,11 +222,13 @@ export function normalizeFridge(raw) {
     logs.push(norm);
   }
   logs.sort((a, b) => String(b.actedAt || "").localeCompare(String(a.actedAt || "")));
+  const archivedStats = normalizeArchivedStats(raw.archivedStats);
   return {
     version: 1,
     updatedAt: raw.updatedAt || base.updatedAt,
     items,
-    logs
+    logs,
+    ...(archivedStats ? { archivedStats } : {})
   };
 }
 
@@ -403,6 +275,10 @@ export function normalizeSourcingItem(item, now = new Date().toISOString()) {
     : "main";
   const rating = ["must", "good", "try"].includes(item.rating) ? item.rating : "must";
   const id = isValidEntityId(item.id) ? String(item.id) : generateSourcingId();
+  const tags = normalizeTagNames(item.tags)
+    .map((t) => t.slice(0, 20))
+    .filter(Boolean)
+    .slice(0, 12);
   return {
     id,
     name,
@@ -412,6 +288,7 @@ export function normalizeSourcingItem(item, now = new Date().toISOString()) {
     priceNote: String(item.priceNote || "").trim().slice(0, 60),
     linkOrCode: String(item.linkOrCode || "").trim().slice(0, 300),
     rating,
+    tags,
     note: String(item.note || "").trim().slice(0, 300),
     createdAt: item.createdAt || now,
     updatedAt: item.updatedAt || now
@@ -642,6 +519,7 @@ export function getSeedSourcing() {
       priceNote: "约 98元 / 1.5kg",
       linkOrCode: "",
       rating: "must",
+      tags: ["冷冻耐囤"],
       note: "筋膜分布很匀称，切大块慢炖香而不柴，分装冷冻能吃好几顿。",
       createdAt: now,
       updatedAt: now
@@ -655,6 +533,7 @@ export function getSeedSourcing() {
       priceNote: "约 28元 / 瓶",
       linkOrCode: "",
       rating: "must",
+      tags: ["西餐灵魂", "凑单顺手买"],
       note: "记得买 Sweet（甜香型）不是辣味！离火下锅拌匀最出红油香气。",
       createdAt: now,
       updatedAt: now
@@ -668,6 +547,7 @@ export function getSeedSourcing() {
       priceNote: "约 14.9元 / 2个",
       linkOrCode: "",
       rating: "good",
+      tags: ["低卡主食", "凑单顺手买"],
       note: "挑表皮深墨绿、瓜蒂干燥硬实的，粉糯带板栗甜，打浓汤无需另放糖。",
       createdAt: now,
       updatedAt: now
@@ -756,6 +636,88 @@ export function getSeedFridge(nowMs = Date.now()) {
       }
     ]
   };
+}
+
+async function archiveOldFridgeLogsIfNeeded(tx, fridge, nowMs = Date.now()) {
+  if (!Array.isArray(fridge.logs) || fridge.logs.length <= 1200) return [];
+  fridge.logs.sort((a, b) => String(b.actedAt || "").localeCompare(String(a.actedAt || "")));
+
+  const cutoffMs = nowMs - 400 * 86_400_000;
+  const keep = fridge.logs.slice(0, 1000);
+  const tail = fridge.logs.slice(1000);
+  const toArchive = [];
+  for (const log of tail) {
+    const ts = Date.parse(log?.actedAt || "");
+    if (Number.isFinite(ts) && ts < cutoffMs) {
+      toArchive.push(log);
+    } else {
+      keep.push(log);
+    }
+  }
+  if (toArchive.length === 0) return [];
+
+  const stats = fridge.archivedStats
+    ? {
+        eatCount: fridge.archivedStats.eatCount || 0,
+        eatGrams: fridge.archivedStats.eatGrams || 0,
+        discardCount: fridge.archivedStats.discardCount || 0,
+        discardGrams: fridge.archivedStats.discardGrams || 0,
+        byGroup: { ...(fridge.archivedStats.byGroup || {}) }
+      }
+    : { eatCount: 0, eatGrams: 0, discardCount: 0, discardGrams: 0, byGroup: {} };
+
+  const round1 = (n) => Math.round(n * 10) / 10;
+  const byYear = new Map();
+  const fallbackYear = String(new Date(nowMs).getUTCFullYear());
+
+  for (const log of toArchive) {
+    const rawYear = String(log.actedAt || "").slice(0, 4);
+    const year = /^\d{4}$/.test(rawYear) ? rawYear : fallbackYear;
+    if (!byYear.has(year)) byYear.set(year, []);
+    byYear.get(year).push(log);
+
+    const g = Number.isFinite(log.grams) && log.grams > 0 ? log.grams : 0;
+    if (log.action === "discard") {
+      stats.discardCount += 1;
+      stats.discardGrams = round1(stats.discardGrams + g);
+    } else {
+      stats.eatCount += 1;
+      stats.eatGrams = round1(stats.eatGrams + g);
+      const gKey =
+        log.foodGroup && FOOD_GROUPS[log.foodGroup]
+          ? log.foodGroup
+          : inferFoodGroup(log.name, log.prepType);
+      const prev = stats.byGroup[gKey] || { count: 0, grams: 0 };
+      stats.byGroup[gKey] = {
+        count: (prev.count || 0) + 1,
+        grams: round1((prev.grams || 0) + g)
+      };
+    }
+  }
+
+  const archiveChanges = [];
+  for (const [year, yearLogs] of byYear.entries()) {
+    const archivePath = `data/fridge-archive/${year}.json`;
+    const existingRaw = await tx.readJson(archivePath);
+    const existingLogs = Array.isArray(existingRaw?.logs) ? existingRaw.logs : [];
+    const seen = new Set(existingLogs.map((l) => l.id));
+    const merged = [...existingLogs];
+    for (const l of yearLogs) {
+      if (!seen.has(l.id)) {
+        seen.add(l.id);
+        merged.push(l);
+      }
+    }
+    merged.sort((a, b) => String(b.actedAt || "").localeCompare(String(a.actedAt || "")));
+    archiveChanges.push({
+      path: archivePath,
+      contentUtf8: JSON.stringify({ version: 1, year, logs: merged }, null, 2)
+    });
+  }
+
+  fridge.logs = keep;
+  fridge.archivedStats = stats;
+  return archiveChanges;
 }
 
 function applyFridgeConsumption(fridge, payload, now) {
@@ -1235,6 +1197,55 @@ export function createKitchenStore(driver) {
       );
     },
 
+    async saveFridgeItemsBatch(rawItems) {
+      if (!Array.isArray(rawItems)) {
+        throw createHttpError("批量食材列表格式无效", 400);
+      }
+      if (rawItems.length === 0) {
+        throw createHttpError("请至少选择一项食材再入冰箱哦", 400);
+      }
+      if (rawItems.length > 50) {
+        throw createHttpError("单次最多批量放入 50 样食材哦", 400);
+      }
+
+      return driver.transact("🧊 备料采买批量放入冰箱", async (tx) => {
+        const rawFridge = await tx.readJson("data/fridge.json");
+        const fridge = normalizeFridge(rawFridge);
+        const now = new Date().toISOString();
+        const added = [];
+
+        for (const rawInput of rawItems) {
+          const item = normalizeFridgeItem(
+            {
+              ...rawInput,
+              id: generateFridgeItemId(),
+              createdAt: now,
+              updatedAt: now
+            },
+            now
+          );
+          if (item) added.push(item);
+        }
+
+        if (added.length === 0) {
+          throw createHttpError("没有有效的食材名称可入库", 400);
+        }
+
+        fridge.items.unshift(...added);
+        fridge.updatedAt = now;
+
+        return {
+          changes: [
+            {
+              path: "data/fridge.json",
+              contentUtf8: JSON.stringify(fridge, null, 2)
+            }
+          ],
+          responseData: { addedCount: added.length, items: added, fridge }
+        };
+      });
+    },
+
     async deleteFridgeItem(itemId) {
       return driver.transact(`🗑️ 移除误录食材：${itemId}`, async (tx) => {
         const rawFridge = await tx.readJson("data/fridge.json");
@@ -1273,9 +1284,11 @@ export function createKitchenStore(driver) {
           if (!result) {
             throw createHttpError("找不到这条在库食材", 404);
           }
+          const archiveChanges = await archiveOldFridgeLogsIfNeeded(tx, fridge);
           fridge.updatedAt = now;
           return {
             changes: [
+              ...archiveChanges,
               {
                 path: "data/fridge.json",
                 contentUtf8: JSON.stringify(fridge, null, 2)
@@ -1312,9 +1325,11 @@ export function createKitchenStore(driver) {
           if (logs.length === 0) {
             return { changes: [], responseData: { fridge, logs: [] } };
           }
+          const archiveChanges = await archiveOldFridgeLogsIfNeeded(tx, fridge);
           fridge.updatedAt = now;
           return {
             changes: [
+              ...archiveChanges,
               {
                 path: "data/fridge.json",
                 contentUtf8: JSON.stringify(fridge, null, 2)
@@ -1471,10 +1486,16 @@ export function createKitchenStore(driver) {
       });
     },
 
-    async exportBackup({ includeImages = true } = {}) {
+    async exportBackup({ includeImages = true, offset = null, limit = null } = {}) {
       const bootstrap = await this.getBootstrap();
+      const allIds = bootstrap.index.recipes.map((r) => r.id);
+      const isPaginated =
+        limit !== null && limit !== undefined && Number.isFinite(Number(limit)) && Number(limit) > 0;
+      const safeOffset = isPaginated ? Math.max(0, Math.floor(Number(offset) || 0)) : 0;
+      const safeLimit = isPaginated ? Math.min(50, Math.max(1, Math.floor(Number(limit)))) : allIds.length;
+      const ids = isPaginated ? allIds.slice(safeOffset, safeOffset + safeLimit) : allIds;
+
       const recipes = [];
-      const ids = bootstrap.index.recipes.map((r) => r.id);
       for (let i = 0; i < ids.length; i += 8) {
         const batch = await Promise.all(ids.slice(i, i + 8).map((id) => this.getRecipe(id)));
         for (const r of batch) {
@@ -1503,6 +1524,27 @@ export function createKitchenStore(driver) {
             };
           }
         }
+      }
+
+      if (isPaginated) {
+        return {
+          version: 2,
+          exportedAt: new Date().toISOString(),
+          totalRecipes: allIds.length,
+          offset: safeOffset,
+          limit: safeLimit,
+          hasMore: safeOffset + safeLimit < allIds.length,
+          ...(safeOffset === 0
+            ? {
+                tags: bootstrap.index.tags,
+                wishlist: bootstrap.wishlist,
+                sourcing: bootstrap.sourcing,
+                fridge: bootstrap.fridge
+              }
+            : {}),
+          recipes,
+          images
+        };
       }
 
       return {
@@ -1549,10 +1591,12 @@ export function createKitchenStore(driver) {
               : currentIndex;
 
           const existingTagSet = new Set(baseIndex.tags.map((t) => t.name));
+          let tagsAdded = false;
           for (const t of Array.isArray(payload.tags) ? payload.tags : []) {
             const name = String(t?.name || "").trim();
             if (!name || existingTagSet.has(name)) continue;
             existingTagSet.add(name);
+            tagsAdded = true;
             baseIndex.tags.push({
               name,
               emoji: String(t?.emoji || "🏷️").trim() || "🏷️",
@@ -1653,11 +1697,13 @@ export function createKitchenStore(driver) {
           if (baseIndex.tags.length === 0) {
             baseIndex.tags = DEFAULT_TAGS.map((t) => ({ ...t }));
           }
-          baseIndex.updatedAt = now;
-          changes.push({
-            path: "data/index.json",
-            contentUtf8: JSON.stringify(baseIndex, null, 2)
-          });
+          if (mode === "replace" || importedRecipes > 0 || tagsAdded) {
+            baseIndex.updatedAt = now;
+            changes.push({
+              path: "data/index.json",
+              contentUtf8: JSON.stringify(baseIndex, null, 2)
+            });
+          }
 
           if (mode === "replace") {
             for (const oldRec of currentIndex.recipes) {
@@ -1672,11 +1718,13 @@ export function createKitchenStore(driver) {
           }
 
           // Merge / replace wishlist
-          const incomingWishlist = normalizeWishlist(payload.wishlist);
+          const hasIncomingWishlist = payload.wishlist !== undefined && payload.wishlist !== null;
           let nextWishlist;
+          let wishlistChanged = mode === "replace" || hasIncomingWishlist;
           if (mode === "replace") {
-            nextWishlist = incomingWishlist;
-          } else {
+            nextWishlist = normalizeWishlist(payload.wishlist);
+          } else if (hasIncomingWishlist) {
+            const incomingWishlist = normalizeWishlist(payload.wishlist);
             nextWishlist = normalizeWishlist(currentWishlist);
             const itemMap = new Map(nextWishlist.items.map((i) => [i.recipeId, i]));
             for (const wItem of incomingWishlist.items) {
@@ -1712,9 +1760,12 @@ export function createKitchenStore(driver) {
               String(b.cookedAt || "").localeCompare(String(a.cookedAt || ""))
             );
             nextWishlist.history = mergedHistory.slice(0, 50);
+          } else {
+            nextWishlist = normalizeWishlist(currentWishlist);
           }
 
           const validRecipeIds = new Set(baseIndex.recipes.map((r) => r.id));
+          const prevWishItemCount = nextWishlist.items.length;
           nextWishlist.items = nextWishlist.items
             .filter((i) => validRecipeIds.has(i.recipeId))
             .map((i) => {
@@ -1723,19 +1774,28 @@ export function createKitchenStore(driver) {
                 ? { ...i, title: summary.title, imagePath: summary.imagePath }
                 : i;
             });
-          pruneCheckedIngredients(nextWishlist, baseIndex);
-          nextWishlist.updatedAt = now;
-          changes.push({
-            path: "data/wishlist.json",
-            contentUtf8: JSON.stringify(nextWishlist, null, 2)
-          });
+          if (nextWishlist.items.length !== prevWishItemCount) wishlistChanged = true;
+          if (pruneCheckedIngredients(nextWishlist, baseIndex)) wishlistChanged = true;
+          if (wishlistChanged) {
+            nextWishlist.updatedAt = now;
+            changes.push({
+              path: "data/wishlist.json",
+              contentUtf8: JSON.stringify(nextWishlist, null, 2)
+            });
+          }
 
           // Merge / replace sourcing
-          const incomingSourcing = normalizeSourcing(payload.sourcing);
-          let nextSourcing;
+          const hasIncomingSourcing = payload.sourcing !== undefined && payload.sourcing !== null;
+          const incomingSourcing = hasIncomingSourcing ? normalizeSourcing(payload.sourcing) : null;
+          let nextSourcing = currentSourcing;
           if (mode === "replace") {
-            nextSourcing = incomingSourcing;
-          } else {
+            nextSourcing = incomingSourcing || createEmptySourcing();
+            nextSourcing.updatedAt = now;
+            changes.push({
+              path: "data/sourcing.json",
+              contentUtf8: JSON.stringify(nextSourcing, null, 2)
+            });
+          } else if (hasIncomingSourcing) {
             nextSourcing = normalizeSourcing(currentSourcing);
             for (const item of incomingSourcing.items) {
               const idx = nextSourcing.items.findIndex((x) => x.id === item.id);
@@ -1745,19 +1805,25 @@ export function createKitchenStore(driver) {
                 nextSourcing.items.push(item);
               }
             }
+            nextSourcing.updatedAt = now;
+            changes.push({
+              path: "data/sourcing.json",
+              contentUtf8: JSON.stringify(nextSourcing, null, 2)
+            });
           }
-          nextSourcing.updatedAt = now;
-          changes.push({
-            path: "data/sourcing.json",
-            contentUtf8: JSON.stringify(nextSourcing, null, 2)
-          });
 
           // Merge / replace fridge
-          const incomingFridge = normalizeFridge(payload.fridge);
-          let nextFridge;
+          const hasIncomingFridge = payload.fridge !== undefined && payload.fridge !== null;
+          const incomingFridge = hasIncomingFridge ? normalizeFridge(payload.fridge) : null;
+          let nextFridge = currentFridge;
           if (mode === "replace") {
-            nextFridge = incomingFridge;
-          } else {
+            nextFridge = incomingFridge || createEmptyFridge();
+            nextFridge.updatedAt = now;
+            changes.push({
+              path: "data/fridge.json",
+              contentUtf8: JSON.stringify(nextFridge, null, 2)
+            });
+          } else if (hasIncomingFridge) {
             nextFridge = normalizeFridge(currentFridge);
             for (const fItem of incomingFridge.items) {
               const idx = nextFridge.items.findIndex((x) => x.id === fItem.id);
@@ -1777,12 +1843,15 @@ export function createKitchenStore(driver) {
             nextFridge.logs.sort((a, b) =>
               String(b.actedAt || "").localeCompare(String(a.actedAt || ""))
             );
+            if (!nextFridge.archivedStats && incomingFridge.archivedStats) {
+              nextFridge.archivedStats = incomingFridge.archivedStats;
+            }
+            nextFridge.updatedAt = now;
+            changes.push({
+              path: "data/fridge.json",
+              contentUtf8: JSON.stringify(nextFridge, null, 2)
+            });
           }
-          nextFridge.updatedAt = now;
-          changes.push({
-            path: "data/fridge.json",
-            contentUtf8: JSON.stringify(nextFridge, null, 2)
-          });
 
           return {
             changes,
@@ -1792,8 +1861,8 @@ export function createKitchenStore(driver) {
               sourcing: nextSourcing,
               fridge: nextFridge,
               importedRecipes,
-              importedSourcing: incomingSourcing.items.length,
-              importedFridgeItems: incomingFridge.items.length,
+              importedSourcing: incomingSourcing ? incomingSourcing.items.length : 0,
+              importedFridgeItems: incomingFridge ? incomingFridge.items.length : 0,
               importedImages: writtenImages.size
             }
           };

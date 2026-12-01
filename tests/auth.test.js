@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  MAX_RATE_ENTRIES,
   checkLoginRateLimit,
   clearLoginFailures,
   createSessionToken,
@@ -97,4 +98,31 @@ test("login rate limiter blocks IP after 8 consecutive failures and clears on su
 
   clearLoginFailures(ip);
   assert.equal(checkLoginRateLimit(ip, 12_000).allowed, true);
+});
+
+test("login rate limiter preserves blocked IPs ahead of unblocked entries when table overflows", () => {
+  const blockedIp = "198.51.100.1";
+  const fillerIps = [];
+  const baseNow = 50_000;
+  try {
+    clearLoginFailures(blockedIp);
+    for (let i = 0; i < 8; i += 1) {
+      recordLoginFailure(blockedIp, baseNow + i);
+    }
+    assert.equal(checkLoginRateLimit(blockedIp, baseNow + 100).allowed, false);
+
+    for (let i = 0; i < MAX_RATE_ENTRIES + 50; i += 1) {
+      const fakeIp = `203.0.113.${i}`;
+      fillerIps.push(fakeIp);
+      recordLoginFailure(fakeIp, baseNow + 200 + i);
+    }
+
+    // Blocked IP must still remain blocked despite > MAX_RATE_ENTRIES single-failure floods
+    assert.equal(checkLoginRateLimit(blockedIp, baseNow + 5000).allowed, false);
+  } finally {
+    clearLoginFailures(blockedIp);
+    for (const ip of fillerIps) {
+      clearLoginFailures(ip);
+    }
+  }
 });

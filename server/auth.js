@@ -162,6 +162,14 @@ function pruneRateLimitStore(now) {
       loginAttempts.delete(key);
     }
   }
+  if (loginAttempts.size > MAX_RATE_ENTRIES) {
+    for (const [key, entry] of loginAttempts.entries()) {
+      if (entry.blockedUntil <= now) {
+        loginAttempts.delete(key);
+        if (loginAttempts.size <= MAX_RATE_ENTRIES) break;
+      }
+    }
+  }
   while (loginAttempts.size > MAX_RATE_ENTRIES) {
     const oldestKey = loginAttempts.keys().next().value;
     if (oldestKey === undefined) break;
@@ -290,4 +298,4 @@ export function buildClearCookieHeader(requestOrUrl) {
   return parts.join("; ");
 }
 
-export { bytesToBase64, base64ToBytes };
+export { bytesToBase64, base64ToBytes, MAX_RATE_ENTRIES };
