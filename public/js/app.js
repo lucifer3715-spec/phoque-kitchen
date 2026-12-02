@@ -24,6 +24,7 @@ import {
   mergePantryIngredients,
   parseBatchIngredients,
   parseBatchSteps,
+  parseCustomItemForFridge,
   parseFullRecipeText,
   parseWeightToGrams,
   scaleIngredientAmount
@@ -847,16 +848,19 @@ function renderWishlistPane() {
   if (state.role !== "family") return;
 
   const items = state.wishlist.items || [];
+  const customItems = state.wishlist.customItems || [];
   const feedBadgeText = document.getElementById("feed-badge-text");
   if (feedBadgeText) {
     feedBadgeText.textContent = `已投喂 ${state.wishlist.feedCount || 0} 次`;
   }
 
   document.getElementById("wishlist-count-pill").textContent = `${items.length} 道`;
+  const pendingCustomCount = customItems.filter((c) => !c.checked).length;
+  const badgeCount = items.length + pendingCustomCount;
   const mobileBadge = document.getElementById("mobile-wishlist-badge");
   if (mobileBadge) {
-    mobileBadge.textContent = String(items.length);
-    mobileBadge.classList.toggle("hidden", items.length === 0);
+    mobileBadge.textContent = String(badgeCount);
+    mobileBadge.classList.toggle("hidden", badgeCount === 0);
   }
 
   const dishesEl = document.getElementById("wishlist-dishes");
@@ -933,11 +937,11 @@ function renderWishlistPane() {
 
   const merged = mergePantryIngredients(items, state.recipeCache);
   const checkedMap = state.wishlist.checkedIngredients || {};
-  const customItems = state.wishlist.customItems || [];
   const pantryEl = document.getElementById("pantry-merged-list");
-  const hasAnyChecked =
-    Object.keys(checkedMap).length > 0 || customItems.some((c) => c.checked);
+  const hasCheckedCustom = customItems.some((c) => c.checked);
+  const hasAnyChecked = Object.keys(checkedMap).length > 0 || hasCheckedCustom;
   const hasCheckedMain = merged.mainGroups.some((g) => Boolean(checkedMap[g.key]));
+  const hasCheckedFridgeable = hasCheckedMain || hasCheckedCustom;
   const hasAnyPantry =
     merged.mainGroups.length > 0 ||
     merged.seasoningGroups.length > 0 ||
@@ -948,7 +952,7 @@ function renderWishlistPane() {
     ?.classList.toggle("hidden", !hasAnyChecked);
   document
     .getElementById("pantry-batch-fridge-btn")
-    ?.classList.toggle("hidden", !hasCheckedMain);
+    ?.classList.toggle("hidden", !hasCheckedFridgeable);
   document
     .getElementById("copy-pantry-list-btn")
     ?.classList.toggle("hidden", !hasAnyPantry);
@@ -1053,8 +1057,18 @@ function renderWishlistPane() {
       ? `
         <div class="pantry-group-title">📝 临时顺便买</div>
         ${customItems
-          .map(
-            (c) => `
+          .map((c) => {
+            const parsedCustom = parseCustomItemForFridge(c.text, sourcingItems);
+            const customFridgeMatches = parsedCustom.name
+              ? findFridgeMatchesForIngredient(parsedCustom.name, fridgeItems)
+              : [];
+            const topFridge = customFridgeMatches[0] || null;
+            const fridgeText = topFridge
+              ? `🧊 冰箱现有：${zoneLabelMap[topFridge.zone] || ""} ${topFridge.name}${
+                  topFridge.grams ? ` ${formatWeightGrams(topFridge.grams)}` : ""
+                }`
+              : "";
+            return `
               <div class="pantry-item-row ${c.checked ? "checked" : ""}" data-toggle-custom="${escapeHtml(
                 c.id
               )}">
@@ -1066,10 +1080,16 @@ function renderWishlistPane() {
                       c.id
                     )}">删</button>
                   </div>
+                  <div class="pantry-item-fridge-row">
+                    <span class="pantry-item-fridge">${escapeHtml(fridgeText)}</span>
+                    <button type="button" class="pantry-to-fridge-btn" data-custom-to-fridge="${escapeHtml(
+                      c.id
+                    )}">📥 入冰箱</button>
+                  </div>
                 </div>
               </div>
-            `
-          )
+            `;
+          })
           .join("")}
       `
       : "";
@@ -2560,7 +2580,7 @@ function openFridgeEditor(item = null, prefill = null) {
   const isEdit = Boolean(item?.id);
   const src = item || prefill || {};
   const initPrep = src.prepType || "raw";
-  const initZone = src.zone || "chiller";
+  const initZone = src.zone || inferDefaultFridgeZone(src.name || "", src);
   const initGroup =
     src.foodGroup && FOOD_GROUPS[src.foodGroup]
       ? src.foodGroup
@@ -2575,7 +2595,8 @@ function openFridgeEditor(item = null, prefill = null) {
     prepType: initPrep,
     foodGroup: initGroup,
     groupManual: Boolean(isEdit || src.foodGroup),
-    freshManual: Boolean(isEdit && item.freshDays)
+    freshManual: Boolean(isEdit && item.freshDays),
+    fromCustomId: !isEdit && prefill?.fromCustomId ? prefill.fromCustomId : null
   };
 
   document.getElementById("fridge-editor-title").textContent = isEdit
@@ -2645,11 +2666,30 @@ async function saveFridgeForm() {
       ? await api.updateFridgeItem(state.fridgeEditor.id, payload)
       : await api.createFridgeItem(payload);
     if (res.fridge) state.fridge = res.fridge;
+    let clearedCustom = false;
+    if (!state.fridgeEditor.id && state.fridgeEditor.fromCustomId) {
+      try {
+        const wRes = await api.mutateCustomItem({
+          action: "remove",
+          id: state.fridgeEditor.fromCustomId
+        });
+        if (wRes?.wishlist) {
+          state.wishlist = wRes.wishlist;
+          clearedCustom = true;
+        }
+      } catch {
+        // ignore cleanup error if already removed
+      }
+    }
     state.fridgeEditor.dirty = false;
     persistLocalSnapshot();
     renderAll();
     closeModal("fridge-editor-modal");
-    showToast(`已存入冰箱记录：${name}`);
+    showToast(
+      clearedCustom
+        ? `🧊 已存入冰箱，并从顺便买清单移出：${name}`
+        : `已存入冰箱记录：${name}`
+    );
   } catch (err) {
     showToast(err.message);
   } finally {
@@ -2957,10 +2997,20 @@ async function toggleWishlistItem(recipeId) {
   }
 }
 
-function inferDefaultFridgeZone(name) {
+function inferDefaultFridgeZone(name, meta = {}) {
   const s = String(name || "").trim();
-  if (/冻|肥牛|雪糕|水饺|饺子|丸子|虾仁/.test(s)) return "freezer";
-  if (/土豆|马铃薯|红薯|紫薯|洋葱|南瓜|玉米|胡萝卜|干|面|米/.test(s)) return "pantry";
+  const tags = Array.isArray(meta?.tags) ? meta.tags.join(" ") : "";
+  if (/冻|肥牛|雪糕|水饺|饺子|丸子|虾仁/.test(s) || /冷冻|速冻/.test(tags)) {
+    return "freezer";
+  }
+  if (
+    (meta?.category === "seasoning" && !/冷藏|鲜奶|奶油|黄油|芝士|奶酪|鲜酵母/.test(s)) ||
+    /土豆|马铃薯|红薯|紫薯|洋葱|南瓜|玉米|胡萝卜|干|面|米|粉|酱油|生抽|老抽|醋|油|盐|糖|料酒/.test(
+      s
+    )
+  ) {
+    return "pantry";
+  }
   return "chiller";
 }
 
@@ -2968,25 +3018,49 @@ function openPantryToFridgeModal() {
   if (state.role !== "family") return;
   const merged = mergePantryIngredients(state.wishlist.items || [], state.recipeCache);
   const checkedMap = state.wishlist.checkedIngredients || {};
-  const candidates = merged.mainGroups
+  const sourcingItems = state.sourcing?.items || [];
+  const mainCandidates = merged.mainGroups
     .filter((g) => Boolean(checkedMap[g.key]))
     .map((g) => {
       const grams = parseWeightToGrams(g.totalText.replace(/^共\s*/, ""));
       const foodGroup = inferFoodGroup(g.name, "raw");
       const zone = inferDefaultFridgeZone(g.name);
       return {
+        sourceType: "pantry",
         key: g.key,
         name: g.name,
         grams,
         quantityNote: grams ? "" : g.totalText === "适量" ? "" : g.totalText,
         zone,
         foodGroup,
+        note: "",
         totalText: g.totalText
       };
     });
 
+  const customCandidates = (state.wishlist.customItems || [])
+    .filter((c) => c.checked)
+    .map((c) => {
+      const parsed = parseCustomItemForFridge(c.text, sourcingItems);
+      const name = parsed.name || c.text;
+      const foodGroup = inferFoodGroup(name, "raw");
+      const zone = inferDefaultFridgeZone(name, parsed);
+      return {
+        sourceType: "custom",
+        customId: c.id,
+        name,
+        grams: parsed.grams,
+        quantityNote: parsed.quantityNote,
+        zone,
+        foodGroup,
+        note: parsed.note || ""
+      };
+    });
+
+  const candidates = [...mainCandidates, ...customCandidates];
+
   if (candidates.length === 0) {
-    showToast("请先勾选至少一项已买好的主料哦～");
+    showToast("请先勾选至少一项已买好的食材或顺便买好物哦～");
     return;
   }
 
@@ -2995,19 +3069,26 @@ function openPantryToFridgeModal() {
   listEl.innerHTML = candidates
     .map((c, idx) => {
       const grp = FOOD_GROUPS[c.foodGroup] || FOOD_GROUPS.other;
-      const weightLabel = c.grams ? formatWeightGrams(c.grams) : c.quantityNote || "未记克数";
+      const defaultSpec = c.grams ? formatWeightGrams(c.grams) : c.quantityNote || "";
+      const badge =
+        c.sourceType === "custom" ? '<span class="ptf-source-pill">顺便买</span>' : "";
       return `
         <div class="cook-deduct-row">
           <label class="cook-deduct-check">
             <input type="checkbox" checked data-ptf-check="${idx}" />
             <span>${grp.emoji} ${escapeHtml(c.name)}</span>
-            <span class="muted-text">${escapeHtml(weightLabel)}</span>
+            ${badge}
           </label>
-          <select class="cook-deduct-mode" data-ptf-zone="${idx}">
-            <option value="chiller" ${c.zone === "chiller" ? "selected" : ""}>🧊 冷藏室</option>
-            <option value="freezer" ${c.zone === "freezer" ? "selected" : ""}>❄️ 冷冻室</option>
-            <option value="pantry" ${c.zone === "pantry" ? "selected" : ""}>🧺 常温储物</option>
-          </select>
+          <div class="ptf-row-controls">
+            <input type="text" class="ptf-spec-input" data-ptf-spec="${idx}" aria-label="${escapeHtml(
+              c.name
+            )} 规格或克数" value="${escapeHtml(defaultSpec)}" placeholder="克数/数量(选填)" />
+            <select class="cook-deduct-mode" data-ptf-zone="${idx}">
+              <option value="chiller" ${c.zone === "chiller" ? "selected" : ""}>🧊 冷藏室</option>
+              <option value="freezer" ${c.zone === "freezer" ? "selected" : ""}>❄️ 冷冻室</option>
+              <option value="pantry" ${c.zone === "pantry" ? "selected" : ""}>🧺 常温储物</option>
+            </select>
+          </div>
         </div>
       `;
     })
@@ -3635,6 +3716,20 @@ function bindEvents() {
       });
       return;
     }
+    const customToFridgeBtn = e.target.closest("[data-custom-to-fridge]");
+    if (customToFridgeBtn) {
+      e.stopPropagation();
+      const cid = customToFridgeBtn.dataset.customToFridge;
+      const customItem = (state.wishlist.customItems || []).find((x) => x.id === cid);
+      if (!customItem) return;
+      const parsed = parseCustomItemForFridge(customItem.text, state.sourcing?.items || []);
+      openFridgeEditor(null, {
+        ...parsed,
+        name: parsed.name || customItem.text,
+        fromCustomId: customItem.id
+      });
+      return;
+    }
     const openTarget = e.target.closest("[data-open-recipe]");
     if (openTarget) {
       openRecipeDetail(openTarget.dataset.openRecipe);
@@ -3749,23 +3844,32 @@ function bindEvents() {
       const candidates = state.pantryToFridgeCandidates || [];
       const selected = [];
       const keysToClear = [];
+      const customIdsToRemove = [];
       candidates.forEach((c, idx) => {
         const cb = document.querySelector(`[data-ptf-check="${idx}"]`);
         const sel = document.querySelector(`[data-ptf-zone="${idx}"]`);
+        const specInput = document.querySelector(`[data-ptf-spec="${idx}"]`);
         if (!cb?.checked) return;
+        const specVal = specInput ? specInput.value.trim() : "";
+        const parsedGrams = specVal ? parseWeightToGrams(specVal) : null;
         selected.push({
           name: c.name,
           zone: sel?.value || c.zone || "chiller",
           prepType: "raw",
           foodGroup: c.foodGroup,
-          grams: c.grams,
-          quantityNote: c.quantityNote
+          grams: parsedGrams,
+          quantityNote: parsedGrams ? "" : specVal,
+          note: c.note || ""
         });
-        keysToClear.push(c.key);
+        if (c.sourceType === "custom" && c.customId) {
+          customIdsToRemove.push(c.customId);
+        } else if (c.key) {
+          keysToClear.push(c.key);
+        }
       });
 
       if (selected.length === 0) {
-        showToast("请至少勾选一项要入冰箱的主料");
+        showToast("请至少勾选一项要入冰箱的食材");
         return;
       }
 
@@ -3776,16 +3880,19 @@ function bindEvents() {
         const res = await api.createFridgeItemsBatch(selected);
         if (res.fridge) state.fridge = res.fridge;
         const shouldClear = document.getElementById("pantry-to-fridge-clear-checked")?.checked;
-        if (shouldClear && keysToClear.length > 0) {
+        if (shouldClear && (keysToClear.length > 0 || customIdsToRemove.length > 0)) {
           const updates = {};
           for (const k of keysToClear) updates[k] = false;
-          const wRes = await api.checkPantry({ updates });
+          const wRes = await api.checkPantry({
+            updates: keysToClear.length > 0 ? updates : undefined,
+            removeCustomIds: customIdsToRemove.length > 0 ? customIdsToRemove : undefined
+          });
           if (wRes.wishlist) state.wishlist = wRes.wishlist;
         }
         persistLocalSnapshot();
         closeModal("pantry-to-fridge-modal");
         renderAll();
-        showToast(`🧊 已将 ${res.addedCount || selected.length} 样主料存入冰箱！`);
+        showToast(`🧊 已将 ${res.addedCount || selected.length} 样食材存入冰箱！`);
       } catch (err) {
         showToast(err.message);
       } finally {

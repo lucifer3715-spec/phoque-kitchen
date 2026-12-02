@@ -2271,6 +2271,35 @@ textarea {
   font-weight: 600;
 }
 
+.ptf-row-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ptf-spec-input {
+  width: 108px;
+  padding: 6px 9px;
+  border-radius: 10px;
+  border: 1px solid var(--border-warm);
+  background: var(--card-surface);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.ptf-source-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--warm-apricot-soft);
+  color: #9e6317;
+  font-size: 11px;
+  font-weight: 700;
+}
+
 .editor-footer-actions {
   display: flex;
   gap: 10px;

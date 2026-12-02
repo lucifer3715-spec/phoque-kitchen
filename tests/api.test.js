@@ -113,6 +113,55 @@ test("end-to-end kitchen API: recipes, pantry ghost cleanup, sourcing CRUD, gues
     assert.deepEqual(clearAllRes.data.wishlist.checkedIngredients, {});
     assert.equal(clearAllRes.data.wishlist.customItems.length, 0);
 
+    // Add multiple custom items and test atomic check-pantry removeCustomIds + removeMany
+    await callApi(store, env, "/api/wishlist/check-pantry", {
+      method: "POST",
+      token: familyToken,
+      body: { updates: { "main:牛腩": true } }
+    });
+    const cAdd1 = await callApi(store, env, "/api/wishlist/custom-item", {
+      method: "POST",
+      token: familyToken,
+      body: { action: "add", text: "牛腱子（山姆会员店·MM）" }
+    });
+    const cAdd2 = await callApi(store, env, "/api/wishlist/custom-item", {
+      method: "POST",
+      token: familyToken,
+      body: { action: "add", text: "洗洁精" }
+    });
+    const cAdd3 = await callApi(store, env, "/api/wishlist/custom-item", {
+      method: "POST",
+      token: familyToken,
+      body: { action: "add", text: "贝贝南瓜（盒马）" }
+    });
+    const cIds = cAdd3.data.wishlist.customItems.map((c) => c.id);
+    assert.equal(cAdd1.status, 200);
+    assert.equal(cAdd2.status, 200);
+    assert.equal(cIds.length, 3);
+
+    const atomicImportClear = await callApi(store, env, "/api/wishlist/check-pantry", {
+      method: "POST",
+      token: familyToken,
+      body: {
+        updates: { "main:牛腩": false },
+        removeCustomIds: [cIds[0]]
+      }
+    });
+    assert.equal(atomicImportClear.status, 200);
+    assert.equal(atomicImportClear.data.wishlist.checkedIngredients["main:牛腩"], undefined);
+    assert.deepEqual(
+      atomicImportClear.data.wishlist.customItems.map((c) => c.id),
+      [cIds[1], cIds[2]]
+    );
+
+    const removeManyRes = await callApi(store, env, "/api/wishlist/custom-item", {
+      method: "POST",
+      token: familyToken,
+      body: { action: "removeMany", ids: [cIds[1], cIds[2]] }
+    });
+    assert.equal(removeManyRes.status, 200);
+    assert.equal(removeManyRes.data.wishlist.customItems.length, 0);
+
     // Re-check and cook dish -> checkedIngredients should be pruned automatically
     await callApi(store, env, "/api/wishlist/check-pantry", {
       method: "POST",

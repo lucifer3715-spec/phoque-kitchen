@@ -658,3 +658,121 @@ export function groupSourcingByShop(items, mode = "shop") {
       a.title.localeCompare(b.title, "zh-CN")
   );
 }
+
+const CUSTOM_QTY_RE =
+  /^(?:\d+(?:\.\d+)?|半|[一二两三四五六七八九十百]+)\s*(?:ml|l|毫升|升|个|颗|粒|根|条|块|片|瓣|朵|把|束|只|头|盒|袋|包|瓶|罐|份)半?$/i;
+
+const LEADING_QTY_RE =
+  /^((?:\d+(?:\.\d+)?|半|[一二两三四五六七八九十百]+)\s*(?:kg|g|ml|l|公斤|千克|斤|两|克|毫升|升|个|颗|根|条|块|把|束|只|盒|袋|包|瓶|罐|份)半?)\s*(?:的\s*)?(.+)$/i;
+
+export function parseCustomItemForFridge(rawText, sourcingItems = []) {
+  const trimmed = String(rawText || "").trim();
+  if (!trimmed) {
+    return {
+      name: "",
+      grams: null,
+      quantityNote: "",
+      note: "",
+      category: null,
+      tags: []
+    };
+  }
+
+  let baseText = trimmed;
+  let sourceHint = "";
+  let explicitAmount = "";
+
+  const closedParen = trimmed.match(/^(.+?)\s*[（(]([^（）()]+)[）)]$/);
+  const openParen = !closedParen ? trimmed.match(/^(.+?)\s*[（(]([^（）()]+)$/) : null;
+  const parenMatch = closedParen || openParen;
+
+  if (parenMatch) {
+    const inner = parenMatch[2].trim();
+    const isParenAmount = parseWeightToGrams(inner) !== null || CUSTOM_QTY_RE.test(inner);
+    baseText = parenMatch[1].trim();
+    if (isParenAmount) {
+      explicitAmount = inner;
+    } else {
+      sourceHint = inner;
+    }
+  }
+
+  let cleanName = baseText;
+  if (!explicitAmount) {
+    const parsedLine = parseSingleIngredientLine(baseText);
+    if (parsedLine?.name && parsedLine?.amount) {
+      cleanName = parsedLine.name;
+      explicitAmount = parsedLine.amount;
+    } else {
+      const leadMatch = baseText.match(LEADING_QTY_RE);
+      if (leadMatch && leadMatch[2].trim()) {
+        explicitAmount = leadMatch[1].trim();
+        cleanName = leadMatch[2].trim();
+      }
+    }
+  }
+
+  let grams = null;
+  let quantityNote = "";
+  if (explicitAmount) {
+    const parsedGrams = parseWeightToGrams(explicitAmount);
+    if (parsedGrams) {
+      grams = parsedGrams;
+    } else if (!/^(?:适量|少许|若干)$/.test(explicitAmount)) {
+      quantityNote = explicitAmount;
+    }
+  }
+
+  let category = null;
+  let tags = [];
+  if (Array.isArray(sourcingItems) && sourcingItems.length > 0 && cleanName) {
+    const nameLower = cleanName.toLowerCase();
+    const exactCandidates = sourcingItems.filter(
+      (s) => String(s?.name || "").trim().toLowerCase() === nameLower
+    );
+    let matchedSourcing = null;
+    if (exactCandidates.length > 0) {
+      if (sourceHint) {
+        matchedSourcing =
+          exactCandidates.find((s) =>
+            [s.channel, s.shopOrBrand]
+              .filter(Boolean)
+              .join("·")
+              .startsWith(sourceHint)
+          ) || exactCandidates[0];
+      } else {
+        matchedSourcing = exactCandidates[0];
+      }
+    } else if (sourceHint) {
+      matchedSourcing = findSourcingForIngredient(cleanName, sourcingItems);
+    }
+
+    if (matchedSourcing) {
+      category = matchedSourcing.category || null;
+      tags = Array.isArray(matchedSourcing.tags) ? matchedSourcing.tags : [];
+      if (!grams && !quantityNote && matchedSourcing.priceNote) {
+        const slashMatch = String(matchedSourcing.priceNote).match(/\/\s*([^/]+)$/);
+        if (slashMatch) {
+          const spec = slashMatch[1].trim();
+          const specGrams = parseWeightToGrams(spec);
+          if (specGrams && specGrams > 0) {
+            grams = specGrams;
+          } else if (CUSTOM_QTY_RE.test(spec)) {
+            quantityNote = spec;
+          } else if (/^(?:盒|袋|包|瓶|罐|份|把|桶|箱)$/.test(spec)) {
+            quantityNote = `1${spec}`;
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    name: cleanName,
+    grams,
+    quantityNote,
+    note: sourceHint ? `采购自：${sourceHint}` : "",
+    category,
+    tags
+  };
+}

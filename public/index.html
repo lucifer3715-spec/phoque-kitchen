@@ -300,7 +300,7 @@
                   type="button"
                   id="pantry-batch-fridge-btn"
                   class="mini-pill-btn hidden"
-                  title="把已勾选的主料一键存入冰箱"
+                  title="把已勾选的主料或顺便买好物一键存入冰箱"
                 >
                   🧊 入冰箱
                 </button>
@@ -1086,11 +1086,11 @@
     </div>
   </div>
 
-  <!-- 已买主料批量入冰箱弹窗 -->
+  <!-- 已买食材批量入冰箱弹窗 -->
   <div id="pantry-to-fridge-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pantry-to-fridge-title">
     <div class="modal-sheet editor-sheet" style="max-width: 560px;">
       <div class="modal-header-bar">
-        <h2 id="pantry-to-fridge-title">🧊 已买主料一键入冰箱</h2>
+        <h2 id="pantry-to-fridge-title">🧊 已买食材一键入冰箱</h2>
         <button type="button" class="modal-close-btn static-close" data-close-modal="pantry-to-fridge-modal" aria-label="关闭">
           ✕
         </button>
@@ -1098,12 +1098,12 @@
 
       <form id="pantry-to-fridge-form" class="editor-form">
         <p class="muted-text" style="font-size:13.5px;">
-          阿咩豹已按食材名称自动推算温区与克数，核对后即可一键存入冰箱库存：
+          阿咩豹已按食材名称自动推算温区与规格，核对后即可一键存入冰箱库存：
         </p>
         <div id="pantry-to-fridge-list" class="cook-deduct-list"></div>
         <label class="checkbox-inline">
           <input id="pantry-to-fridge-clear-checked" type="checkbox" checked />
-          <span>入库后同时清空这些主料的“已备好”勾选</span>
+          <span>入库后同时清理这些已买项（取消主料勾选并移出已入库的顺便买项）</span>
         </label>
         <div class="editor-footer-actions">
           <button type="button" class="btn btn-ghost" data-close-modal="pantry-to-fridge-modal">

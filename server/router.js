@@ -363,10 +363,21 @@ export async function handleApiRequest(context, injectedStore = null) {
           wishlist.checkedIngredients = {};
           return;
         }
-        if (body?.updates && typeof body.updates === "object") {
-          for (const [k, v] of Object.entries(body.updates)) {
-            if (v) wishlist.checkedIngredients[k] = true;
-            else delete wishlist.checkedIngredients[k];
+        const hasUpdates = body?.updates && typeof body.updates === "object";
+        const hasRemoveCustom =
+          Array.isArray(body?.removeCustomIds) && body.removeCustomIds.length > 0;
+        if (hasUpdates || hasRemoveCustom) {
+          if (hasUpdates) {
+            for (const [k, v] of Object.entries(body.updates)) {
+              if (v) wishlist.checkedIngredients[k] = true;
+              else delete wishlist.checkedIngredients[k];
+            }
+          }
+          if (hasRemoveCustom) {
+            const removeSet = new Set(body.removeCustomIds.map((id) => String(id)));
+            wishlist.customItems = (wishlist.customItems || []).filter(
+              (c) => !removeSet.has(c.id)
+            );
           }
           return;
         }
@@ -397,6 +408,9 @@ export async function handleApiRequest(context, injectedStore = null) {
           if (item) item.checked = !item.checked;
         } else if (action === "remove") {
           wishlist.customItems = wishlist.customItems.filter((i) => i.id !== body?.id);
+        } else if (action === "removeMany" && Array.isArray(body?.ids)) {
+          const removeSet = new Set(body.ids.map((id) => String(id)));
+          wishlist.customItems = wishlist.customItems.filter((i) => !removeSet.has(i.id));
         } else if (action === "clearChecked") {
           wishlist.customItems = wishlist.customItems.filter((i) => !i.checked);
         }

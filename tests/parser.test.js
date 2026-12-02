@@ -16,6 +16,7 @@ import {
   mergePantryIngredients,
   parseBatchIngredients,
   parseBatchSteps,
+  parseCustomItemForFridge,
   parseFullRecipeText,
   parseNumericAmount,
   parseWeightToGrams as frontParseWeightToGrams,
@@ -365,4 +366,96 @@ test("groupSourcingByShop separates online shops for bundling and merges unified
   assert.equal(sams.items.length, 2);
   assert.equal(taobao1.items.length, 2);
   assert.equal(taobao2.items.length, 1);
+});
+
+test("parseCustomItemForFridge extracts name, weight/quantity, and sourcing metadata cleanly", () => {
+  const sourcingItems = [
+    {
+      id: "src1",
+      name: "牛腱子",
+      category: "main",
+      channel: "山姆会员店",
+      shopOrBrand: "Member's Mark 进口谷饲牛腱",
+      priceNote: "约 98元 / 1.5kg",
+      tags: ["冷冻耐囤"]
+    },
+    {
+      id: "src2",
+      name: "贝贝南瓜",
+      category: "main",
+      channel: "盒马",
+      shopOrBrand: "云南直采小贝贝南瓜",
+      priceNote: "约 14.9元 / 2个",
+      tags: ["凑单顺手买"]
+    },
+    {
+      id: "src3",
+      name: "匈牙利红甜椒粉",
+      category: "seasoning",
+      channel: "淘宝",
+      shopOrBrand: "可达怡旗舰店",
+      priceNote: "约 28元 / 瓶",
+      tags: []
+    }
+  ];
+
+  const beef = parseCustomItemForFridge(
+    "牛腱子（山姆会员店·Member's Mark 进口谷饲牛腱）",
+    sourcingItems
+  );
+  assert.equal(beef.name, "牛腱子");
+  assert.equal(beef.grams, 1500);
+  assert.equal(beef.quantityNote, "");
+  assert.equal(beef.note, "采购自：山姆会员店·Member's Mark 进口谷饲牛腱");
+  assert.deepEqual(beef.tags, ["冷冻耐囤"]);
+
+  const truncatedBeef = parseCustomItemForFridge(
+    "牛腱子（山姆会员店·Member's Mark 进口谷",
+    sourcingItems
+  );
+  assert.equal(truncatedBeef.name, "牛腱子");
+  assert.equal(truncatedBeef.grams, 1500);
+
+  const pumpkin = parseCustomItemForFridge("贝贝南瓜（盒马·云南直采小贝贝南瓜）", sourcingItems);
+  assert.equal(pumpkin.name, "贝贝南瓜");
+  assert.equal(pumpkin.grams, null);
+  assert.equal(pumpkin.quantityNote, "2个");
+
+  const paprika = parseCustomItemForFridge("匈牙利红甜椒粉（淘宝·可达怡旗舰店）", sourcingItems);
+  assert.equal(paprika.name, "匈牙利红甜椒粉");
+  assert.equal(paprika.quantityNote, "1瓶");
+  assert.equal(paprika.category, "seasoning");
+
+  assert.deepEqual(parseCustomItemForFridge("排骨 500g", sourcingItems), {
+    name: "排骨",
+    grams: 500,
+    quantityNote: "",
+    note: "",
+    category: null,
+    tags: []
+  });
+  assert.deepEqual(parseCustomItemForFridge("牛腩（1斤半）", sourcingItems), {
+    name: "牛腩",
+    grams: 750,
+    quantityNote: "",
+    note: "",
+    category: null,
+    tags: []
+  });
+  assert.deepEqual(parseCustomItemForFridge("一盒鲜牛奶", sourcingItems), {
+    name: "鲜牛奶",
+    grams: null,
+    quantityNote: "一盒",
+    note: "",
+    category: null,
+    tags: []
+  });
+  assert.deepEqual(parseCustomItemForFridge("五花肉", sourcingItems), {
+    name: "五花肉",
+    grams: null,
+    quantityNote: "",
+    note: "",
+    category: null,
+    tags: []
+  });
 });
