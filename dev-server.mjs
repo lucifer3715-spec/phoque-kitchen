@@ -118,16 +118,15 @@ const listenHost = env.HOST || "127.0.0.1";
 const listenPort = Number(env.PORT || PORT);
 const trustProxy = env.TRUST_PROXY === "1" || env.TRUST_PROXY === "true";
 const dataDir = env.DATA_DIR ? path.resolve(__dirname, env.DATA_DIR) : LOCAL_DB_DIR;
-const hasGithub = Boolean(env.GITHUB_TOKEN && env.GITHUB_REPO);
 let usedDefaultPassword = false;
-if (!hasGithub && !env.KITCHEN_PASSWORD) {
+if (!env.KITCHEN_PASSWORD) {
   env.KITCHEN_PASSWORD = "ameibao";
   usedDefaultPassword = true;
 }
-if (!hasGithub && !env.AUTH_SECRET) {
+if (!env.AUTH_SECRET) {
   env.AUTH_SECRET = await ensureLocalAuthSecret(dataDir);
 }
-const injectedStore = hasGithub ? null : createLocalStore(dataDir);
+const store = createLocalStore(dataDir);
 
 const server = http.createServer(async (req, res) => {
   try {
@@ -165,7 +164,7 @@ const server = http.createServer(async (req, res) => {
 
       const webResponse = await handleApiRequest(
         { request: webRequest, env },
-        injectedStore
+        store
       );
       const outHeaders = {};
       webResponse.headers.forEach((value, key) => {
@@ -196,15 +195,11 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(listenPort, listenHost, () => {
   console.log(`\n🦭 阿咩豹私房菜谱服务已启动：http://${listenHost}:${listenPort}`);
-  if (hasGithub) {
-    console.log(`📦 存储模式：GitHub 私有仓库 (${env.GITHUB_REPO})`);
+  console.log(`📁 数据存储目录：${dataDir}`);
+  if (usedDefaultPassword) {
+    console.log(`🔑 本地体验默认密码：${env.KITCHEN_PASSWORD}`);
   } else {
-    console.log(`📁 存储模式：服务器本地目录 (${dataDir})`);
-    if (usedDefaultPassword) {
-      console.log(`🔑 本地体验默认密码：${env.KITCHEN_PASSWORD}`);
-    } else {
-      console.log(`🔑 家庭密码：已配置（***）`);
-    }
+    console.log(`🔑 家庭密码：已配置（***）`);
   }
   console.log(`👀 访客浏览密码：${env.GUEST_PASSWORD ? "已开启" : "未开启"}`);
 });

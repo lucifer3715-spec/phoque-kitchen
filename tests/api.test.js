@@ -228,16 +228,18 @@ test("end-to-end kitchen API: recipes, pantry ghost cleanup, sourcing CRUD, gues
     assert.equal(frgCreate.data.item.grams, 800);
     assert.equal(frgCreate.data.item.foodGroup, "red_meat");
 
-    // Partial consume 300g -> 500g remains + 1 eat log
+    // Partial consume 300g -> 500g remains + 1 eat log in ledger
     const frgPartial = await callApi(store, env, "/api/fridge/consume", {
       method: "POST",
       token: familyToken,
       body: { id: frgBeefId, action: "eat", grams: 300, recipeTitle: "凉拌牛腱" }
     });
     assert.equal(frgPartial.status, 200);
+    assert.equal(frgPartial.data.fridge.version, 2);
     assert.equal(frgPartial.data.fridge.items.length, 1);
     assert.equal(frgPartial.data.fridge.items[0].grams, 500);
-    assert.equal(frgPartial.data.fridge.logs[0].grams, 300);
+    assert.equal(frgPartial.data.fridge.logs, undefined);
+    assert.equal(frgPartial.data.log.grams, 300);
 
     // Consume remaining -> item cleared from stock + 2nd eat log
     const frgFinish = await callApi(store, env, "/api/fridge/consume", {
@@ -247,8 +249,13 @@ test("end-to-end kitchen API: recipes, pantry ghost cleanup, sourcing CRUD, gues
     });
     assert.equal(frgFinish.status, 200);
     assert.equal(frgFinish.data.fridge.items.length, 0);
-    assert.equal(frgFinish.data.fridge.logs.length, 2);
     const finishLogId = frgFinish.data.log.id;
+
+    const ledgerBeforeUndo = await callApi(store, env, "/api/fridge/ledger?days=30&limit=10", {
+      token: familyToken
+    });
+    assert.equal(ledgerBeforeUndo.status, 200);
+    assert.equal(ledgerBeforeUndo.data.logsPage.total, 2);
 
     // Undo second consumption -> restores 500g item back to fridge
     const frgUndo = await callApi(store, env, `/api/fridge/logs/${finishLogId}/undo`, {
@@ -259,9 +266,8 @@ test("end-to-end kitchen API: recipes, pantry ghost cleanup, sourcing CRUD, gues
     assert.equal(frgUndo.status, 200);
     assert.equal(frgUndo.data.fridge.items.length, 1);
     assert.equal(frgUndo.data.fridge.items[0].grams, 500);
-    assert.equal(frgUndo.data.fridge.logs.length, 1);
 
-    // Add spinach, mark discard, verify logs keep both eat and discard
+    // Add spinach, mark discard, verify ledger keeps both eat and discard
     const frgSpinach = await callApi(store, env, "/api/fridge/items", {
       method: "POST",
       token: familyToken,
@@ -274,7 +280,7 @@ test("end-to-end kitchen API: recipes, pantry ghost cleanup, sourcing CRUD, gues
       body: { id: spinachId, action: "discard", clearAll: true }
     });
     assert.equal(frgDiscard.status, 200);
-    assert.equal(frgDiscard.data.fridge.logs[0].action, "discard");
+    assert.equal(frgDiscard.data.log.action, "discard");
 
     // Test batch consume
     const frgBatch = await callApi(store, env, "/api/fridge/consume-batch", {
@@ -287,6 +293,27 @@ test("end-to-end kitchen API: recipes, pantry ghost cleanup, sourcing CRUD, gues
     });
     assert.equal(frgBatch.status, 200);
     assert.equal(frgBatch.data.fridge.items[0].grams, 300);
+
+    // Verify ledger pagination, action filter, and keyword search
+    const ledgerAll = await callApi(store, env, "/api/fridge/ledger?days=30&offset=0&limit=2", {
+      token: familyToken
+    });
+    assert.equal(ledgerAll.status, 200);
+    assert.equal(ledgerAll.data.logsPage.total, 3);
+    assert.equal(ledgerAll.data.logsPage.items.length, 2);
+    assert.equal(ledgerAll.data.logsPage.hasMore, true);
+    assert.equal(ledgerAll.data.stats.eatCount, 2);
+    assert.equal(ledgerAll.data.stats.discardCount, 1);
+
+    const ledgerDiscard = await callApi(
+      store,
+      env,
+      "/api/fridge/ledger?days=30&action=discard&q=%E8%8F%A0%E8%8F%9C",
+      { token: familyToken }
+    );
+    assert.equal(ledgerDiscard.status, 200);
+    assert.equal(ledgerDiscard.data.logsPage.total, 1);
+    assert.equal(ledgerDiscard.data.logsPage.items[0].name, "菠菜");
 
     // Test batch add to fridge
     const frgBatchAdd = await callApi(store, env, "/api/fridge/items-batch", {
@@ -312,7 +339,7 @@ test("end-to-end kitchen API: recipes, pantry ghost cleanup, sourcing CRUD, gues
     assert.equal(guestLogin.data.role, "guest");
     const guestToken = guestLogin.data.token;
 
-    // Guest bootstrap hides private wishlist AND fridge inventory/logs
+    // Guest bootstrap hides private wishlist AND fridge inventory
     const guestBoot = await callApi(store, env, "/api/bootstrap", { token: guestToken });
     assert.equal(guestBoot.status, 200);
     assert.equal(guestBoot.data.role, "guest");
@@ -320,7 +347,6 @@ test("end-to-end kitchen API: recipes, pantry ghost cleanup, sourcing CRUD, gues
     assert.equal(guestBoot.data.sourcing.items.length, 1);
     assert.equal(guestBoot.data.wishlist.feedCount, 0);
     assert.equal(guestBoot.data.fridge.items.length, 0);
-    assert.equal(guestBoot.data.fridge.logs.length, 0);
 
     // Guest can read recipe detail & image
     const guestRecipe = await callApi(store, env, `/api/recipes/${recipeId}`, { token: guestToken });
@@ -333,8 +359,9 @@ test("end-to-end kitchen API: recipes, pantry ghost cleanup, sourcing CRUD, gues
     );
     assert.equal(guestImg.status, 200);
 
-    // Guest cannot write, delete, seed, export, or import
+    // Guest cannot access ledger, write, delete, seed, export, or import
     for (const [m, p, b] of [
+      ["GET", "/api/fridge/ledger", null],
       ["POST", "/api/recipes", { title: "hack" }],
       ["PUT", `/api/recipes/${recipeId}`, { title: "hack" }],
       ["DELETE", `/api/recipes/${recipeId}`, null],
@@ -364,6 +391,7 @@ test("end-to-end kitchen API: recipes, pantry ghost cleanup, sourcing CRUD, gues
     assert.equal(exportRes.status, 200);
     assert.equal(exportRes.data.version, 2);
     assert.equal(exportRes.data.recipes.length, 1);
+    assert.equal(exportRes.data.fridge.logs.length, 3);
     assert.equal(
       exportRes.data.images[createRes.data.recipe.imagePath].base64,
       sampleImgBase64
@@ -381,7 +409,13 @@ test("end-to-end kitchen API: recipes, pantry ghost cleanup, sourcing CRUD, gues
     assert.equal(importRes.data.sourcing.items[0].tags[0], "当日达");
     assert.equal(importRes.data.fridge.items.length, 3);
     assert.equal(importRes.data.fridge.items.find((x) => x.id === frgBeefId)?.grams, 300);
-    assert.equal(importRes.data.fridge.logs.length, 3);
+    assert.equal(importRes.data.importedFridgeLogs, 3);
+
+    const restoredLedger = await callApi(restoreStore, env, "/api/fridge/ledger?days=0", {
+      token: familyToken
+    });
+    assert.equal(restoredLedger.status, 200);
+    assert.equal(restoredLedger.data.logsPage.total, 3);
 
     const restoredImg = await restoreStore.readImage(createRes.data.recipe.imagePath);
     assert.equal(Buffer.from(restoredImg.bytes).toString("base64"), sampleImgBase64);
@@ -524,6 +558,213 @@ test("dev-server blocks spoofed X-Forwarded-For / CF-Connecting-IP when TRUST_PR
   } finally {
     child.kill();
     await new Promise((resolve) => child.once("exit", resolve));
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("v1 fridge.json and archive files auto-migrate cleanly to v2 hot/cold storage without double-counting", async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "ameibao-migrate-test-"));
+  try {
+    const dataDir = path.join(tmpDir, "data");
+    const archiveDir = path.join(dataDir, "fridge-archive");
+    await fs.mkdir(archiveDir, { recursive: true });
+
+    const nowIso = new Date().toISOString();
+    const recentActed = new Date(Date.now() - 2 * 86_400_000).toISOString();
+    const old2024Acted = "2024-06-15T10:00:00.000Z";
+
+    // Write legacy v1 fridge.json with inline logs + archivedStats matching 2024 archive
+    await fs.writeFile(
+      path.join(dataDir, "fridge.json"),
+      JSON.stringify(
+        {
+          version: 1,
+          updatedAt: nowIso,
+          items: [
+            {
+              id: "frg_v1_beef",
+              name: "牛腩",
+              zone: "freezer",
+              prepType: "raw",
+              foodGroup: "red_meat",
+              grams: 500,
+              storedAt: recentActed,
+              freshDays: 90
+            }
+          ],
+          logs: [
+            {
+              id: "flog_recent_1",
+              itemId: "frg_old_tom",
+              name: "番茄",
+              foodGroup: "veg_fungi",
+              prepType: "raw",
+              zone: "chiller",
+              action: "eat",
+              grams: 300,
+              storedAt: recentActed,
+              actedAt: recentActed
+            }
+          ],
+          archivedStats: {
+            eatCount: 1,
+            eatGrams: 400,
+            discardCount: 0,
+            discardGrams: 0,
+            byGroup: { red_meat: { count: 1, grams: 400 } }
+          }
+        },
+        null,
+        2
+      ),
+      "utf-8"
+    );
+
+    await fs.writeFile(
+      path.join(archiveDir, "2024.json"),
+      JSON.stringify(
+        {
+          version: 1,
+          year: "2024",
+          logs: [
+            {
+              id: "flog_arc_2024",
+              itemId: "frg_arc_item",
+              name: "羊排",
+              foodGroup: "red_meat",
+              prepType: "raw",
+              zone: "freezer",
+              action: "eat",
+              grams: 400,
+              storedAt: old2024Acted,
+              actedAt: old2024Acted
+            }
+          ]
+        },
+        null,
+        2
+      ),
+      "utf-8"
+    );
+
+    const store = createLocalStore(tmpDir);
+    const env = {
+      KITCHEN_PASSWORD: "family-pass",
+      AUTH_SECRET: "test-migrate-secret-123456"
+    };
+    const loginRes = await callApi(store, env, "/api/auth/login", {
+      method: "POST",
+      body: { passcode: "family-pass" }
+    });
+    const token = loginRes.data.token;
+
+    const boot = await callApi(store, env, "/api/bootstrap", { token });
+    assert.equal(boot.status, 200);
+    assert.equal(boot.data.fridge.version, 2);
+    assert.equal(boot.data.fridge.items.length, 1);
+    assert.equal(boot.data.fridge.logs, undefined);
+
+    // Check on-disk files after migration
+    const diskFridge = JSON.parse(await fs.readFile(path.join(dataDir, "fridge.json"), "utf-8"));
+    assert.equal(diskFridge.version, 2);
+    assert.equal(diskFridge.logs, undefined);
+    assert.equal(diskFridge.archivedStats, undefined);
+
+    const archiveRemaining = await fs.readdir(archiveDir);
+    assert.equal(archiveRemaining.length, 0);
+
+    // Ledger days=0 must show exact total (1 recent + 1 from 2024 = 2, grams = 700, no double counting!)
+    const ledgerAll = await callApi(store, env, "/api/fridge/ledger?days=0&limit=10", { token });
+    assert.equal(ledgerAll.status, 200);
+    assert.equal(ledgerAll.data.stats.eatCount, 2);
+    assert.equal(ledgerAll.data.stats.eatGrams, 700);
+    assert.equal(ledgerAll.data.logsPage.total, 2);
+    assert.equal(ledgerAll.data.logsPage.allTimeTotal, 2);
+
+    // Cross-year undo works cleanly on 2024 archived log
+    const undo2024 = await callApi(store, env, "/api/fridge/logs/flog_arc_2024/undo", {
+      method: "POST",
+      token,
+      body: {}
+    });
+    assert.equal(undo2024.status, 200);
+    assert.equal(undo2024.data.fridge.items.length, 2);
+    assert.ok(undo2024.data.fridge.items.some((i) => i.name === "羊排" && i.grams === 400));
+
+    // Delete remaining log works
+    const delRecent = await callApi(store, env, "/api/fridge/logs/flog_recent_1", {
+      method: "DELETE",
+      token
+    });
+    assert.equal(delRecent.status, 200);
+
+    const ledgerEmpty = await callApi(store, env, "/api/fridge/ledger?days=0", { token });
+    assert.equal(ledgerEmpty.status, 200);
+    assert.equal(ledgerEmpty.data.logsPage.total, 0);
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("fridge same-zone same-name merging works for single save and batch save", async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "ameibao-merge-test-"));
+  try {
+    const store = createLocalStore(tmpDir);
+    const env = {
+      KITCHEN_PASSWORD: "family-pass",
+      AUTH_SECRET: "test-merge-secret-123456"
+    };
+    const loginRes = await callApi(store, env, "/api/auth/login", {
+      method: "POST",
+      body: { passcode: "family-pass" }
+    });
+    const token = loginRes.data.token;
+
+    const first = await callApi(store, env, "/api/fridge/items", {
+      method: "POST",
+      token,
+      body: { name: "西红柿", zone: "chiller", prepType: "raw", grams: 300 }
+    });
+    assert.equal(first.status, 201);
+    const firstId = first.data.item.id;
+
+    // Single save with mergeIntoId adds grams onto existing record
+    const mergedSingle = await callApi(store, env, "/api/fridge/items", {
+      method: "POST",
+      token,
+      body: { name: "番茄", zone: "chiller", prepType: "raw", grams: 250, mergeIntoId: firstId }
+    });
+    assert.equal(mergedSingle.status, 201);
+    assert.equal(mergedSingle.data.merged, true);
+    assert.equal(mergedSingle.data.fridge.items.length, 1);
+    assert.equal(mergedSingle.data.fridge.items[0].grams, 550);
+
+    // Batch save with mergeSameZone=true merges synonyms in same zone/prepType and creates new if different zone
+    const mergedBatch = await callApi(store, env, "/api/fridge/items-batch", {
+      method: "POST",
+      token,
+      body: {
+        mergeSameZone: true,
+        items: [
+          { name: "番茄", zone: "chiller", prepType: "raw", grams: 200 },
+          { name: "肥牛卷", zone: "freezer", prepType: "raw", grams: 500 },
+          { name: "肥牛卷", zone: "freezer", prepType: "raw", grams: 300 }
+        ]
+      }
+    });
+    assert.equal(mergedBatch.status, 201);
+    assert.equal(mergedBatch.data.createdCount, 1);
+    assert.equal(mergedBatch.data.mergedCount, 2);
+    assert.equal(mergedBatch.data.fridge.items.length, 2);
+    assert.equal(
+      mergedBatch.data.fridge.items.find((x) => x.id === firstId)?.grams,
+      750
+    );
+    assert.equal(
+      mergedBatch.data.fridge.items.find((x) => x.name === "肥牛卷")?.grams,
+      800
+    );
+  } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });

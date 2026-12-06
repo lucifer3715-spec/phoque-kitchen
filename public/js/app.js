@@ -11,7 +11,6 @@ import {
   FOOD_GROUPS,
   canonicalizeIngredientName,
   computeFreshnessStatus,
-  computeFridgeStats,
   extractStepTimers,
   findFridgeMatchesForIngredient,
   findFridgeMatchesForRecipe,
@@ -38,7 +37,9 @@ import {
 } from "./cooking-assistant.js";
 
 const CHEF_PREF_STORAGE = "ameibao_chef_pref_v1";
+const FRIDGE_VIEW_PREF_STORAGE = "ameibao_fridge_view_pref_v1";
 const SILENT_SYNC_INTERVAL_MS = 30 * 1000;
+const LEDGER_PAGE_SIZE = 10;
 const PRESET_SOURCING_TAGS = [
   "凑单顺手买",
   "免邮必带",
@@ -60,11 +61,13 @@ const MODAL_STACK_ORDER = [
   "recipe-detail-modal"
 ];
 
+const initialFridgePrefs = loadFridgePrefs();
+
 const state = {
   authenticated: false,
   role: "family",
   guestEnabled: false,
-  mode: "github",
+  mode: "local",
   configured: true,
   missingEnv: [],
   chefMode: loadChefMode(),
@@ -80,7 +83,7 @@ const state = {
     history: []
   },
   sourcing: { items: [] },
-  fridge: { items: [], logs: [] },
+  fridge: { items: [] },
   recipeCache: new Map(),
   search: "",
   selectedTags: new Set(),
@@ -95,8 +98,18 @@ const state = {
   fridgeSubtab: "stock",
   fridgeSearch: "",
   fridgeFilter: "all",
+  fridgeViewMode: initialFridgePrefs.viewMode,
+  fridgeGroupByZone: initialFridgePrefs.groupByZone,
+  collapsedFridgeZones: new Set(initialFridgePrefs.collapsedZones),
   fridgeStatsDays: 30,
-  fridgeLogsExpanded: false,
+  fridgeLedgerCollapsed: false,
+  fridgeLedgerPage: 0,
+  fridgeLedgerAction: "all",
+  fridgeLedgerSearch: "",
+  fridgeLedgerData: null,
+  fridgeLedgerDirty: true,
+  fridgeLedgerLoading: false,
+  fridgeLedgerReqSeq: 0,
   editingNoteRecipeId: null,
   detailScale: 1,
   currentDetailId: null,
@@ -130,7 +143,8 @@ const state = {
     prepType: "raw",
     foodGroup: "other",
     groupManual: false,
-    freshManual: false
+    freshManual: false,
+    mergeIntoId: null
   },
   fridgeConsume: {
     itemId: null,
@@ -147,9 +161,13 @@ let celebrationTimer = null;
 let searchDebounceTimer = null;
 let sourcingSearchDebounceTimer = null;
 let fridgeSearchDebounceTimer = null;
+let fridgeLedgerSearchDebounceTimer = null;
 let pendingPantryUpdates = {};
 let pantryFlushTimer = null;
 let pantryFlushing = false;
+let pendingFridgeConsumes = [];
+let fridgeConsumeFlushTimer = null;
+let activeFridgeFlushPromise = null;
 let handlingPopState = false;
 
 const wakeLockCtrl = createWakeLockController({
@@ -187,6 +205,36 @@ function loadChefMode() {
 function saveChefMode(val) {
   try {
     localStorage.setItem(CHEF_PREF_STORAGE, val ? "1" : "0");
+  } catch {
+    // ignore
+  }
+}
+
+function loadFridgePrefs() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(FRIDGE_VIEW_PREF_STORAGE) || "null");
+    return {
+      viewMode: raw?.viewMode === "card" ? "card" : "compact",
+      groupByZone: raw?.groupByZone !== false,
+      collapsedZones: Array.isArray(raw?.collapsedZones)
+        ? raw.collapsedZones.filter((z) => ["chiller", "freezer", "pantry"].includes(z))
+        : []
+    };
+  } catch {
+    return { viewMode: "compact", groupByZone: true, collapsedZones: [] };
+  }
+}
+
+function saveFridgePrefs() {
+  try {
+    localStorage.setItem(
+      FRIDGE_VIEW_PREF_STORAGE,
+      JSON.stringify({
+        viewMode: state.fridgeViewMode,
+        groupByZone: state.fridgeGroupByZone,
+        collapsedZones: Array.from(state.collapsedFridgeZones)
+      })
+    );
   } catch {
     // ignore
   }
@@ -367,7 +415,7 @@ function renderLockScreen() {
       <strong>后台尚未完成配置：</strong>还缺少环境变量 <code>${escapeHtml(
         state.missingEnv.join(", ")
       )}</code>。<br/>
-      请先按 <code>DEPLOY_GUIDE.md</code> 在 Cloudflare Pages 后台填写环境变量并重新部署。
+      请先按 <code>SERVER_DEPLOY.md</code> 在 <code>.env</code> 中填写配置并重启服务。
     `;
   } else {
     envWarning.classList.add("hidden");
@@ -1501,6 +1549,7 @@ function getFilteredFridgeItems() {
     if (f === "urgent" && st.level !== "urgent") return false;
     if (f === "cooked" && item.prepType !== "cooked") return false;
     if (f.startsWith("zone:") && item.zone !== f.slice(5)) return false;
+    if (f.startsWith("grp:") && item.foodGroup !== f.slice(4)) return false;
     if (q) {
       const groupLabel = FOOD_GROUPS[item.foodGroup]?.label || "";
       const hay = [item.name, item.note, item.quantityNote, groupLabel]
@@ -1521,10 +1570,114 @@ function getFilteredFridgeItems() {
   });
 }
 
+async function flushPendingFridgeConsumes() {
+  clearTimeout(fridgeConsumeFlushTimer);
+  fridgeConsumeFlushTimer = null;
+  if (activeFridgeFlushPromise) {
+    await activeFridgeFlushPromise;
+  }
+  if (pendingFridgeConsumes.length === 0) return;
+
+  activeFridgeFlushPromise = (async () => {
+    while (pendingFridgeConsumes.length > 0) {
+      const batch = pendingFridgeConsumes.splice(0, pendingFridgeConsumes.length);
+      try {
+        const res = await api.consumeFridgeBatch(batch.map((b) => b.entry));
+        state.fridgeLedgerDirty = true;
+        if (res?.fridge) {
+          const stillPendingIds = new Set(pendingFridgeConsumes.map((p) => p.id));
+          state.fridge = {
+            ...res.fridge,
+            items: (res.fridge.items || []).filter((x) => !stillPendingIds.has(x.id))
+          };
+          persistLocalSnapshot();
+          renderAll();
+        }
+      } catch (err) {
+        const currentIds = new Set((state.fridge?.items || []).map((x) => x.id));
+        const pendingIds = new Set(pendingFridgeConsumes.map((p) => p.id));
+        const toRestore = [];
+        for (const item of batch) {
+          if (!currentIds.has(item.id) && !pendingIds.has(item.id)) {
+            toRestore.push(item.itemSnapshot);
+          }
+        }
+        if (toRestore.length > 0) {
+          state.fridge.items = [...toRestore, ...(state.fridge?.items || [])];
+          persistLocalSnapshot();
+          renderAll();
+        }
+        showToast(`出库同步失败，已恢复到冰箱：${err.message}`);
+      }
+    }
+  })().finally(() => {
+    activeFridgeFlushPromise = null;
+  });
+
+  return activeFridgeFlushPromise;
+}
+
+function queueOptimisticFridgeEatAll(item) {
+  const snapshot = structuredClone(item);
+  state.fridge.items = (state.fridge?.items || []).filter((x) => x.id !== item.id);
+  state.fridgeLedgerDirty = true;
+  persistLocalSnapshot();
+  renderAll();
+  showToast(`😋 已吃完「${item.name}」并记入饮食账本！`);
+
+  pendingFridgeConsumes.push({
+    id: item.id,
+    itemSnapshot: snapshot,
+    entry: { id: item.id, action: "eat", clearAll: true }
+  });
+  clearTimeout(fridgeConsumeFlushTimer);
+  fridgeConsumeFlushTimer = setTimeout(() => {
+    flushPendingFridgeConsumes();
+  }, 220);
+}
+
+async function loadFridgeLedger() {
+  if (state.role !== "family") return;
+  const seq = ++state.fridgeLedgerReqSeq;
+  state.fridgeLedgerLoading = true;
+  renderFridgeStatsView();
+
+  try {
+    await flushPendingFridgeConsumes();
+    const res = await api.getFridgeLedger({
+      days: state.fridgeStatsDays,
+      offset: state.fridgeLedgerPage * LEDGER_PAGE_SIZE,
+      limit: LEDGER_PAGE_SIZE,
+      action: state.fridgeLedgerAction,
+      q: state.fridgeLedgerSearch.trim()
+    });
+    if (seq !== state.fridgeLedgerReqSeq) return;
+
+    if (
+      res?.logsPage?.items?.length === 0 &&
+      res?.logsPage?.total > 0 &&
+      state.fridgeLedgerPage > 0
+    ) {
+      state.fridgeLedgerPage = Math.max(0, Math.ceil(res.logsPage.total / LEDGER_PAGE_SIZE) - 1);
+      state.fridgeLedgerLoading = false;
+      return loadFridgeLedger();
+    }
+
+    state.fridgeLedgerData = res;
+    state.fridgeLedgerDirty = false;
+    state.fridgeLedgerLoading = false;
+    renderFridgeStatsView();
+  } catch (err) {
+    if (seq !== state.fridgeLedgerReqSeq) return;
+    state.fridgeLedgerLoading = false;
+    renderFridgeStatsView();
+    showToast(err.message);
+  }
+}
+
 function renderFridgeView() {
   if (state.role !== "family") return;
   const items = state.fridge?.items || [];
-  const logs = state.fridge?.logs || [];
 
   const countBadge = document.getElementById("fridge-count-badge");
   if (countBadge) countBadge.textContent = String(items.length);
@@ -1545,7 +1698,10 @@ function renderFridgeView() {
     ?.classList.toggle("hidden", state.fridgeSubtab !== "stats");
 
   if (state.fridgeSubtab === "stats") {
-    renderFridgeStatsView(logs);
+    renderFridgeStatsView();
+    if (state.fridgeLedgerDirty || !state.fridgeLedgerData) {
+      loadFridgeLedger();
+    }
     return;
   }
 
@@ -1592,13 +1748,26 @@ function renderFridgeView() {
       (i) => computeFreshnessStatus(i, nowMs).level === "urgent"
     ).length;
     const cookedCount = items.filter((i) => i.prepType === "cooked").length;
+    const groupCounts = new Map();
+    for (const item of items) {
+      const gKey = FOOD_GROUPS[item.foodGroup] ? item.foodGroup : "other";
+      groupCounts.set(gKey, (groupCounts.get(gKey) || 0) + 1);
+    }
+    const groupFilters = Object.entries(FOOD_GROUPS)
+      .filter(([key]) => (groupCounts.get(key) || 0) > 0)
+      .map(([key, meta]) => ({
+        key: `grp:${key}`,
+        label: `${meta.emoji} ${meta.label} (${groupCounts.get(key)})`
+      }));
+
     const filters = [
       { key: "all", label: `全部 (${items.length})` },
       { key: "urgent", label: `🚨 优先消灭 (${urgentCount})` },
       { key: "cooked", label: `🍱 熟食/卤味 (${cookedCount})` },
       { key: "zone:chiller", label: `🧊 冷藏 (${items.filter((i) => i.zone === "chiller").length})` },
       { key: "zone:freezer", label: `❄️ 冷冻 (${items.filter((i) => i.zone === "freezer").length})` },
-      { key: "zone:pantry", label: `🧺 常温 (${items.filter((i) => i.zone === "pantry").length})` }
+      { key: "zone:pantry", label: `🧺 常温 (${items.filter((i) => i.zone === "pantry").length})` },
+      ...groupFilters
     ];
     filterEl.innerHTML = filters
       .map(
@@ -1620,10 +1789,22 @@ function renderFridgeView() {
     .getElementById("fridge-clear-filters-btn")
     ?.classList.toggle("hidden", !hasFilters);
 
+  const groupZoneBtn = document.getElementById("fridge-group-zone-btn");
+  if (groupZoneBtn) {
+    groupZoneBtn.classList.toggle("active", state.fridgeGroupByZone);
+  }
+  const viewModeBtn = document.getElementById("fridge-view-mode-btn");
+  if (viewModeBtn) {
+    viewModeBtn.classList.toggle("active", state.fridgeViewMode === "compact");
+    viewModeBtn.textContent =
+      state.fridgeViewMode === "compact" ? "📋 紧凑视图" : "🃏 卡片视图";
+  }
+
   const listEl = document.getElementById("fridge-list-container");
   if (!listEl) return;
 
   if (items.length === 0) {
+    listEl.className = "fridge-grid";
     listEl.innerHTML = `
       <div class="empty-state-card">
         <div>${getAmeibaoSvg({ mood: "empty", size: 112 })}</div>
@@ -1638,6 +1819,7 @@ function renderFridgeView() {
   }
 
   if (filtered.length === 0) {
+    listEl.className = "fridge-grid";
     listEl.innerHTML = `
       <div class="empty-state-card">
         <div>${getAmeibaoSvg({ mood: "empty", size: 108 })}</div>
@@ -1654,74 +1836,236 @@ function renderFridgeView() {
   const zoneText = { chiller: "🧊 冷藏", freezer: "❄️ 冷冻", pantry: "🧺 常温" };
   const prepText = { raw: "🥩 生鲜", cooked: "🍱 熟食/卤味", ready: "🥛 开封即食" };
 
-  listEl.innerHTML = filtered
-    .map((item) => {
-      const st = computeFreshnessStatus(item, nowMs);
-      const grp = FOOD_GROUPS[item.foodGroup] || FOOD_GROUPS.other;
-      const weightText = formatWeightGrams(item.grams, { withJin: true });
+  const renderFridgeItemHtml = (item, { showZoneInMeta = true } = {}) => {
+    const st = computeFreshnessStatus(item, nowMs);
+    const grp = FOOD_GROUPS[item.foodGroup] || FOOD_GROUPS.other;
+
+    if (state.fridgeViewMode === "compact") {
+      const compactWeight = formatWeightGrams(item.grams);
+      const compactFresh =
+        st.level === "fresh"
+          ? `${st.daysStored}天`
+          : `${st.daysStored}天 · ${st.label}`;
       return `
-        <article class="fridge-card freshness-${st.level}">
-          <div class="sourcing-card-top">
-            <div class="sourcing-card-title-row">
-              <h3 class="sourcing-card-title">${grp.emoji} ${escapeHtml(item.name)}</h3>
+        <article class="fridge-compact-row freshness-${st.level}">
+          <div class="fridge-compact-main" data-frg-edit="${escapeHtml(item.id)}">
+            <div class="fridge-compact-top">
+              <span class="fridge-compact-name">${grp.emoji} ${escapeHtml(item.name)}</span>
+              ${compactWeight ? `<span class="fridge-weight-pill">${escapeHtml(compactWeight)}</span>` : ""}
+              ${
+                item.quantityNote
+                  ? `<span class="mini-tag color-wheat">${escapeHtml(item.quantityNote)}</span>`
+                  : ""
+              }
+              ${
+                item.prepType === "cooked"
+                  ? '<span class="mini-tag color-sky">🍱 熟食</span>'
+                  : ""
+              }
               <span class="freshness-pill ${st.level}">
-                ${zoneText[item.zone] || ""} ${st.daysStored}天 · ${st.label}
+                ${showZoneInMeta ? `${zoneText[item.zone] || ""} · ` : ""}${compactFresh}
               </span>
             </div>
+            ${item.note ? `<div class="fridge-compact-note">💡 ${escapeHtml(item.note)}</div>` : ""}
           </div>
-
-          <div class="fridge-tags-row">
-            <span class="mini-tag color-sky">${prepText[item.prepType] || "🥩 生鲜"}</span>
-            <span class="mini-tag color-sage">${grp.label}</span>
-            ${weightText ? `<span class="fridge-weight-pill">⚖️ ${escapeHtml(weightText)}</span>` : ""}
-            ${
-              item.quantityNote
-                ? `<span class="mini-tag color-wheat">${escapeHtml(item.quantityNote)}</span>`
-                : ""
-            }
-          </div>
-
-          ${item.note ? `<div class="sourcing-note-box">💡 ${escapeHtml(item.note)}</div>` : ""}
-
-          <div class="sourcing-card-actions">
-            <div class="sourcing-action-left">
-              <button type="button" class="btn btn-ice btn-sm" data-frg-eat-all="${escapeHtml(
-                item.id
-              )}">😋 吃完</button>
-              <button type="button" class="mini-pill-btn" data-frg-consume="${escapeHtml(
-                item.id
-              )}">✂️ 吃一部分</button>
-              <button type="button" class="mini-pill-btn" data-frg-find-recipe="${escapeHtml(
-                item.name
-              )}">🍳 找菜谱</button>
-            </div>
-            <div class="sourcing-action-right">
-              <button type="button" class="mini-link-btn" data-frg-edit="${escapeHtml(
-                item.id
-              )}">✏️ 编辑</button>
-              <button type="button" class="mini-link-btn danger" data-frg-discard-all="${escapeHtml(
-                item.id
-              )}">🗑️ 丢弃</button>
-            </div>
+          <div class="fridge-compact-actions">
+            <button type="button" class="btn btn-ice btn-xs" data-frg-eat-all="${escapeHtml(
+              item.id
+            )}">😋 吃完</button>
+            <button type="button" class="mini-pill-btn" data-frg-consume="${escapeHtml(
+              item.id
+            )}">✂️ 部分</button>
+            <button type="button" class="icon-mini-btn" data-frg-find-recipe="${escapeHtml(
+              item.name
+            )}" title="找相关菜谱" aria-label="找相关菜谱">🍳</button>
+            <button type="button" class="icon-mini-btn" data-frg-edit="${escapeHtml(
+              item.id
+            )}" title="编辑" aria-label="编辑">✏️</button>
+            <button type="button" class="icon-mini-btn danger" data-frg-discard-all="${escapeHtml(
+              item.id
+            )}" title="坏掉丢弃" aria-label="坏掉丢弃">🗑️</button>
           </div>
         </article>
       `;
-    })
+    }
+
+    const weightText = formatWeightGrams(item.grams, { withJin: true });
+    return `
+      <article class="fridge-card freshness-${st.level}">
+        <div class="sourcing-card-top">
+          <div class="sourcing-card-title-row">
+            <h3 class="sourcing-card-title">${grp.emoji} ${escapeHtml(item.name)}</h3>
+            <span class="freshness-pill ${st.level}">
+              ${showZoneInMeta ? `${zoneText[item.zone] || ""} ` : ""}${st.daysStored}天 · ${st.label}
+            </span>
+          </div>
+        </div>
+
+        <div class="fridge-tags-row">
+          <span class="mini-tag color-sky">${prepText[item.prepType] || "🥩 生鲜"}</span>
+          <span class="mini-tag color-sage">${grp.label}</span>
+          ${weightText ? `<span class="fridge-weight-pill">⚖️ ${escapeHtml(weightText)}</span>` : ""}
+          ${
+            item.quantityNote
+              ? `<span class="mini-tag color-wheat">${escapeHtml(item.quantityNote)}</span>`
+              : ""
+          }
+        </div>
+
+        ${item.note ? `<div class="sourcing-note-box">💡 ${escapeHtml(item.note)}</div>` : ""}
+
+        <div class="sourcing-card-actions">
+          <div class="sourcing-action-left">
+            <button type="button" class="btn btn-ice btn-sm" data-frg-eat-all="${escapeHtml(
+              item.id
+            )}">😋 吃完</button>
+            <button type="button" class="mini-pill-btn" data-frg-consume="${escapeHtml(
+              item.id
+            )}">✂️ 吃一部分</button>
+            <button type="button" class="mini-pill-btn" data-frg-find-recipe="${escapeHtml(
+              item.name
+            )}">🍳 找菜谱</button>
+          </div>
+          <div class="sourcing-action-right">
+            <button type="button" class="mini-link-btn" data-frg-edit="${escapeHtml(
+              item.id
+            )}">✏️ 编辑</button>
+            <button type="button" class="mini-link-btn danger" data-frg-discard-all="${escapeHtml(
+              item.id
+            )}">🗑️ 丢弃</button>
+          </div>
+        </div>
+      </article>
+    `;
+  };
+
+  const shouldGroupByZone =
+    state.fridgeGroupByZone && !state.fridgeFilter.startsWith("zone:");
+  const itemsWrapClass =
+    state.fridgeViewMode === "compact" ? "fridge-compact-grid" : "fridge-grid";
+
+  if (shouldGroupByZone) {
+    const forceExpandZones =
+      Boolean(state.fridgeSearch.trim()) || state.fridgeFilter === "urgent";
+    listEl.className = "fridge-zone-sections";
+    listEl.innerHTML = zones
+      .map((z) => {
+        const zItems = filtered.filter((i) => i.zone === z.key);
+        if (zItems.length === 0) return "";
+        const zUrgent = zItems.filter(
+          (i) => computeFreshnessStatus(i, nowMs).level === "urgent"
+        ).length;
+        const zGrams = zItems.reduce(
+          (sum, i) => sum + (Number.isFinite(i.grams) && i.grams > 0 ? i.grams : 0),
+          0
+        );
+        const isCollapsed = !forceExpandZones && state.collapsedFridgeZones.has(z.key);
+        return `
+          <section class="fridge-zone-section">
+            <button
+              type="button"
+              class="fridge-zone-section-header"
+              data-toggle-zone-collapse="${z.key}"
+              aria-expanded="${!isCollapsed}"
+            >
+              <div class="fridge-zone-section-title">
+                <span>${z.label}</span>
+                <span class="mini-tag color-sky">${zItems.length} 样</span>
+                ${
+                  zGrams > 0
+                    ? `<span class="fridge-weight-pill">${escapeHtml(
+                        formatWeightGrams(zGrams)
+                      )}</span>`
+                    : ""
+                }
+                ${zUrgent > 0 ? `<span class="zone-urgent-pill">${zUrgent} 临期</span>` : ""}
+              </div>
+              <span class="fridge-zone-collapse-hint">${
+                isCollapsed ? `▸ 展开（${zItems.length} 样）` : "▾ 收起"
+              }</span>
+            </button>
+            ${
+              isCollapsed
+                ? ""
+                : `<div class="${itemsWrapClass} fridge-zone-section-body">
+                     ${zItems
+                       .map((item) => renderFridgeItemHtml(item, { showZoneInMeta: false }))
+                       .join("")}
+                   </div>`
+            }
+          </section>
+        `;
+      })
+      .join("");
+    return;
+  }
+
+  listEl.className = itemsWrapClass;
+  listEl.innerHTML = filtered
+    .map((item) => renderFridgeItemHtml(item, { showZoneInMeta: true }))
     .join("");
 }
 
-function renderFridgeStatsView(logs) {
+function formatLedgerDateLabel(dateStr, todayStr, yesterdayStr) {
+  if (!dateStr) return "未知日期";
+  if (dateStr === todayStr) return `今天 · ${dateStr}`;
+  if (dateStr === yesterdayStr) return `昨天 · ${dateStr}`;
+  return dateStr;
+}
+
+function renderFridgeStatsView() {
   document.querySelectorAll("[data-stats-days]").forEach((btn) => {
     btn.classList.toggle("active", Number(btn.dataset.statsDays) === state.fridgeStatsDays);
   });
+  document.querySelectorAll("[data-ledger-action]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.ledgerAction === state.fridgeLedgerAction);
+  });
 
-  const stats = computeFridgeStats(
-    logs,
-    state.fridgeStatsDays,
-    Date.now(),
-    state.fridge?.archivedStats || null
-  );
+  const ledgerSearchEl = document.getElementById("fridge-ledger-search");
+  if (ledgerSearchEl && document.activeElement !== ledgerSearchEl) {
+    ledgerSearchEl.value = state.fridgeLedgerSearch;
+  }
+
+  const collapseBtn = document.getElementById("fridge-logs-collapse-btn");
+  const ledgerBody = document.getElementById("fridge-ledger-body");
+  if (collapseBtn && ledgerBody) {
+    collapseBtn.textContent = state.fridgeLedgerCollapsed ? "▾ 展开流水" : "▴ 收起流水";
+    ledgerBody.classList.toggle("hidden", state.fridgeLedgerCollapsed);
+  }
+
+  const data = state.fridgeLedgerData;
   const cardsEl = document.getElementById("fridge-stats-cards");
+  const adviceEl = document.getElementById("fridge-stats-advice");
+  const groupsEl = document.getElementById("fridge-stats-groups");
+  const topEl = document.getElementById("fridge-stats-top");
+  const logsCountEl = document.getElementById("fridge-logs-count-label");
+  const logsEl = document.getElementById("fridge-logs-list");
+  const pagEl = document.getElementById("fridge-logs-pagination");
+
+  if (!data) {
+    if (cardsEl) {
+      cardsEl.innerHTML =
+        '<div class="stats-kpi-card"><div class="stats-kpi-label">加载中</div><div class="stats-kpi-value">…</div></div>';
+    }
+    if (adviceEl) adviceEl.classList.add("hidden");
+    if (groupsEl) groupsEl.innerHTML = '<p class="muted-text">正在读取年度饮食账本…</p>';
+    if (topEl) topEl.innerHTML = '<p class="muted-text">正在统计常吃排行…</p>';
+    if (logsEl) logsEl.innerHTML = '<p class="muted-text">正在翻看历史流水…</p>';
+    pagEl?.classList.add("hidden");
+    return;
+  }
+
+  const stats = data.stats;
+  const logsPage = data.logsPage || {
+    items: [],
+    total: 0,
+    windowTotal: 0,
+    allTimeTotal: 0,
+    offset: 0,
+    limit: LEDGER_PAGE_SIZE,
+    hasMore: false
+  };
+
   if (cardsEl) {
     const totalWeightMain = stats.eatGrams > 0 ? formatWeightGrams(stats.eatGrams) : "0g";
     const totalWeightSub =
@@ -1758,13 +2102,11 @@ function renderFridgeStatsView(logs) {
     `;
   }
 
-  const adviceEl = document.getElementById("fridge-stats-advice");
   if (adviceEl) {
     adviceEl.textContent = `🦭 阿咩豹饮食观察：${stats.ameibaoAdvice}`;
     adviceEl.classList.remove("hidden");
   }
 
-  const groupsEl = document.getElementById("fridge-stats-groups");
   if (groupsEl) {
     if (stats.byGroup.length === 0) {
       groupsEl.innerHTML = '<p class="muted-text">当前时间范围内还没有食用记录～</p>';
@@ -1794,7 +2136,6 @@ function renderFridgeStatsView(logs) {
     }
   }
 
-  const topEl = document.getElementById("fridge-stats-top");
   if (topEl) {
     if (stats.topIngredients.length === 0) {
       topEl.innerHTML = '<p class="muted-text">吃掉冰箱食材后这里会自动排出常吃 TOP 榜～</p>';
@@ -1817,64 +2158,106 @@ function renderFridgeStatsView(logs) {
     }
   }
 
-  const windowLogs = stats.filteredLogs || [];
-  const logsCountEl = document.getElementById("fridge-logs-count-label");
   if (logsCountEl) {
-    logsCountEl.textContent = `当前时段 ${windowLogs.length} 条（累计留存 ${logs.length} 条）`;
+    logsCountEl.textContent = `时段内 ${logsPage.windowTotal} 条 · 历史累计 ${logsPage.allTimeTotal} 条`;
   }
 
-  const moreWrap = document.getElementById("fridge-logs-more-wrap");
-  const logsEl = document.getElementById("fridge-logs-list");
   if (logsEl) {
-    if (windowLogs.length === 0) {
-      logsEl.innerHTML =
-        '<p class="muted-text">当前时间范围内还没有出库记录哦，平时吃完或清理食材都会安全存放在这里。</p>';
-      moreWrap?.classList.add("hidden");
+    const visibleLogs = logsPage.items || [];
+    if (visibleLogs.length === 0) {
+      logsEl.innerHTML = state.fridgeLedgerSearch.trim() || state.fridgeLedgerAction !== "all"
+        ? '<p class="muted-text">当前筛选条件下没有找到匹配的流水记录～</p>'
+        : '<p class="muted-text">当前时间范围内还没有出库记录哦，平时吃完或清理食材都会按年保存在账本中。</p>';
+      pagEl?.classList.add("hidden");
     } else {
       const zoneShort = { chiller: "冷藏", freezer: "冷冻", pantry: "常温" };
-      const limitCount = state.fridgeLogsExpanded ? windowLogs.length : 40;
-      const visibleLogs = windowLogs.slice(0, limitCount);
-      moreWrap?.classList.toggle("hidden", windowLogs.length <= limitCount);
-      logsEl.innerHTML = visibleLogs
-        .map((log) => {
-          const grp = FOOD_GROUPS[log.foodGroup] || FOOD_GROUPS.other;
-          const dateStr = log.actedAt ? log.actedAt.slice(0, 10) : "";
-          const wText = log.grams > 0 ? formatWeightGrams(log.grams) : log.quantityNote || "";
-          const isDiscard = log.action === "discard";
-          return `
-            <div class="fridge-log-row">
-              <div class="fridge-log-main">
-                <div class="fridge-log-title">
-                  <span class="mini-tag ${isDiscard ? "color-coral" : "color-sage"}">${
-                    isDiscard ? "🗑️ 丢弃" : "😋 吃掉"
-                  }</span>
-                  <span>${grp.emoji} ${escapeHtml(log.name)}</span>
-                  ${wText ? `<span class="fridge-weight-pill">${escapeHtml(wText)}</span>` : ""}
-                  ${
-                    log.recipeTitle
-                      ? `<span class="mini-tag color-gold">🍳 ${escapeHtml(log.recipeTitle)}</span>`
-                      : ""
-                  }
-                </div>
-                <div class="muted-text">
-                  ${escapeHtml(dateStr)} · 原存${zoneShort[log.zone] || "冰箱"}
-                </div>
+      const todayStr = toLocalDateStr(new Date());
+      const yesterdayStr = toLocalDateStr(new Date(Date.now() - 86_400_000));
+      const dateGroups = [];
+      for (const log of visibleLogs) {
+        const dStr = toLocalDateStr(log.actedAt) || (log.actedAt ? log.actedAt.slice(0, 10) : "");
+        const lastGrp = dateGroups[dateGroups.length - 1];
+        if (!lastGrp || lastGrp.dateStr !== dStr) {
+          dateGroups.push({ dateStr: dStr, logs: [log] });
+        } else {
+          lastGrp.logs.push(log);
+        }
+      }
+
+      logsEl.innerHTML = dateGroups
+        .map(
+          (dg) => `
+            <div class="fridge-log-date-group">
+              <div class="fridge-log-date-header">
+                <span>📅 ${escapeHtml(formatLedgerDateLabel(dg.dateStr, todayStr, yesterdayStr))}</span>
+                <span class="muted-text">${dg.logs.length} 条</span>
               </div>
-              <div class="fridge-log-actions">
-                <button type="button" class="mini-pill-btn" data-frg-undo-log="${escapeHtml(
-                  log.id
-                )}">↩️ 撤销回冰箱</button>
-                <button type="button" class="mini-pill-btn" data-frg-rebuy="${escapeHtml(
-                  log.id
-                )}">🔄 再买一份</button>
-                <button type="button" class="mini-link-btn danger" data-frg-del-log="${escapeHtml(
-                  log.id
-                )}" aria-label="删除流水">✕</button>
-              </div>
+              ${dg.logs
+                .map((log) => {
+                  const grp = FOOD_GROUPS[log.foodGroup] || FOOD_GROUPS.other;
+                  const wText =
+                    log.grams > 0 ? formatWeightGrams(log.grams) : log.quantityNote || "";
+                  const isDiscard = log.action === "discard";
+                  return `
+                    <div class="fridge-log-row">
+                      <div class="fridge-log-main">
+                        <div class="fridge-log-title">
+                          <span class="mini-tag ${isDiscard ? "color-coral" : "color-sage"}">${
+                            isDiscard ? "🗑️ 丢弃" : "😋 吃掉"
+                          }</span>
+                          <span>${grp.emoji} ${escapeHtml(log.name)}</span>
+                          ${wText ? `<span class="fridge-weight-pill">${escapeHtml(wText)}</span>` : ""}
+                          ${
+                            log.recipeTitle
+                              ? `<span class="mini-tag color-gold">🍳 ${escapeHtml(log.recipeTitle)}</span>`
+                              : ""
+                          }
+                        </div>
+                        <div class="muted-text">
+                          原存${zoneShort[log.zone] || "冰箱"}
+                        </div>
+                      </div>
+                      <div class="fridge-log-actions">
+                        <button type="button" class="mini-pill-btn" data-frg-undo-log="${escapeHtml(
+                          log.id
+                        )}">↩️ 撤销回冰箱</button>
+                        <button type="button" class="mini-pill-btn" data-frg-rebuy="${escapeHtml(
+                          log.id
+                        )}">🔄 再买一份</button>
+                        <button type="button" class="mini-link-btn danger" data-frg-del-log="${escapeHtml(
+                          log.id
+                        )}" aria-label="删除流水">✕</button>
+                      </div>
+                    </div>
+                  `;
+                })
+                .join("")}
             </div>
-          `;
-        })
+          `
+        )
         .join("");
+
+      if (pagEl) {
+        if (logsPage.total <= LEDGER_PAGE_SIZE) {
+          pagEl.classList.add("hidden");
+          pagEl.innerHTML = "";
+        } else {
+          const totalPages = Math.max(1, Math.ceil(logsPage.total / LEDGER_PAGE_SIZE));
+          const curPage = Math.min(state.fridgeLedgerPage, totalPages - 1);
+          pagEl.classList.remove("hidden");
+          pagEl.innerHTML = `
+            <button type="button" class="mini-pill-btn" data-ledger-page="prev" ${
+              curPage <= 0 ? "disabled" : ""
+            }>← 上一页</button>
+            <span class="muted-text" style="font-weight:700;">第 ${curPage + 1} / ${totalPages} 页（共 ${
+              logsPage.total
+            } 条）</span>
+            <button type="button" class="mini-pill-btn" data-ledger-page="next" ${
+              !logsPage.hasMore ? "disabled" : ""
+            }>下一页 →</button>
+          `;
+        }
+      }
     }
   }
 }
@@ -2575,6 +2958,57 @@ function updateFridgeWeightPreview() {
     : "（未识别重量，将仅作备注）";
 }
 
+function updateFridgeMergeHint() {
+  const hintEl = document.getElementById("fridge-merge-hint");
+  if (!hintEl) return;
+  if (state.fridgeEditor.id) {
+    state.fridgeEditor.mergeIntoId = null;
+    hintEl.classList.add("hidden");
+    hintEl.innerHTML = "";
+    return;
+  }
+  const name = document.getElementById("fridge-name")?.value.trim() || "";
+  const nameCanon = canonicalizeIngredientName(name);
+  const match = nameCanon
+    ? (state.fridge?.items || []).find(
+        (x) =>
+          x.zone === state.fridgeEditor.zone &&
+          x.prepType === state.fridgeEditor.prepType &&
+          canonicalizeIngredientName(x.name) === nameCanon
+      )
+    : null;
+
+  if (!match) {
+    state.fridgeEditor.mergeIntoId = null;
+    hintEl.classList.add("hidden");
+    hintEl.innerHTML = "";
+    return;
+  }
+
+  if (state.fridgeEditor.mergeIntoId && state.fridgeEditor.mergeIntoId !== match.id) {
+    state.fridgeEditor.mergeIntoId = null;
+  }
+
+  const isMerging = state.fridgeEditor.mergeIntoId === match.id;
+  const weightInfo = match.grams
+    ? `（现有 ${formatWeightGrams(match.grams)}）`
+    : match.quantityNote
+      ? `（${match.quantityNote}）`
+      : "";
+  hintEl.classList.remove("hidden");
+  hintEl.innerHTML = isMerging
+    ? `<span>✅ 保存时将把重量/数量合并累加到已有「${escapeHtml(match.name)}」${escapeHtml(
+        weightInfo
+      )}</span><button type="button" class="mini-link-btn" data-frg-toggle-merge="${escapeHtml(
+        match.id
+      )}">改回单独新增</button>`
+    : `<span>🧊 同温区已有「${escapeHtml(match.name)}」${escapeHtml(
+        weightInfo
+      )}</span><button type="button" class="mini-pill-btn" data-frg-toggle-merge="${escapeHtml(
+        match.id
+      )}">➕ 合并累加重量</button>`;
+}
+
 function openFridgeEditor(item = null, prefill = null) {
   if (state.role !== "family") return;
   const isEdit = Boolean(item?.id);
@@ -2596,7 +3030,8 @@ function openFridgeEditor(item = null, prefill = null) {
     foodGroup: initGroup,
     groupManual: Boolean(isEdit || src.foodGroup),
     freshManual: Boolean(isEdit && item.freshDays),
-    fromCustomId: !isEdit && prefill?.fromCustomId ? prefill.fromCustomId : null
+    fromCustomId: !isEdit && prefill?.fromCustomId ? prefill.fromCustomId : null,
+    mergeIntoId: null
   };
 
   document.getElementById("fridge-editor-title").textContent = isEdit
@@ -2617,6 +3052,7 @@ function openFridgeEditor(item = null, prefill = null) {
 
   renderFridgeEditorPickers();
   updateFridgeWeightPreview();
+  updateFridgeMergeHint();
   openModal("fridge-editor-modal");
   setTimeout(() => {
     document.getElementById("fridge-name")?.focus();
@@ -2655,7 +3091,11 @@ async function saveFridgeForm() {
       Number.isFinite(freshDaysVal) && freshDaysVal >= 1 && freshDaysVal <= 365
         ? Math.round(freshDaysVal)
         : undefined,
-    note: document.getElementById("fridge-note").value.trim()
+    note: document.getElementById("fridge-note").value.trim(),
+    mergeIntoId:
+      !state.fridgeEditor.id && state.fridgeEditor.mergeIntoId
+        ? state.fridgeEditor.mergeIntoId
+        : undefined
   };
 
   const btn = document.getElementById("save-fridge-btn");
@@ -2688,7 +3128,9 @@ async function saveFridgeForm() {
     showToast(
       clearedCustom
         ? `🧊 已存入冰箱，并从顺便买清单移出：${name}`
-        : `已存入冰箱记录：${name}`
+        : res.merged
+          ? `🧊 已合并累加到冰箱现有「${name}」！`
+          : `已存入冰箱记录：${name}`
     );
   } catch (err) {
     showToast(err.message);
@@ -2772,6 +3214,7 @@ async function saveFridgeConsumeForm() {
       recipeTitle
     });
     if (res.fridge) state.fridge = res.fridge;
+    state.fridgeLedgerDirty = true;
     persistLocalSnapshot();
     renderAll();
     closeModal("fridge-consume-modal");
@@ -2878,9 +3321,7 @@ function renderSettingsModal() {
   toggleBtn.className = state.chefMode ? "btn btn-warm btn-sm" : "btn btn-ice btn-sm";
 
   document.getElementById("sync-mode-label").textContent =
-    state.mode === "github"
-      ? "当前已连接 GitHub 私有仓库（密码仅在云端验证）"
-      : "当前运行在本地存储模式（数据保存在本地目录）";
+    "数据保存在服务器本地目录（冰箱库存与年度饮食账本已冷热分离）";
 
   const guestLabel = document.getElementById("guest-status-label");
   if (guestLabel) {
@@ -2963,7 +3404,11 @@ function persistLocalSnapshot() {
     index: state.index,
     wishlist: state.wishlist,
     sourcing: state.sourcing,
-    fridge: state.fridge,
+    fridge: {
+      version: 2,
+      updatedAt: state.fridge?.updatedAt || "",
+      items: state.fridge?.items || []
+    },
     savedAt: Date.now()
   });
 }
@@ -3166,7 +3611,7 @@ async function copyPantryListText() {
 
 async function handleCookDish(recipeId) {
   if (state.role !== "family") return;
-  await flushPendingPantryUpdates();
+  await Promise.all([flushPendingPantryUpdates(), flushPendingFridgeConsumes()]);
   const cachedRecipe =
     state.recipeCache.get(recipeId) ||
     state.index.recipes.find((r) => r.id === recipeId) ||
@@ -3214,7 +3659,7 @@ async function loadInitialWorkspace() {
     state.index = cached.index;
     state.wishlist = cached.wishlist || state.wishlist;
     state.sourcing = cached.sourcing || { items: [] };
-    state.fridge = cached.fridge || { items: [], logs: [] };
+    state.fridge = { items: cached.fridge?.items || [], updatedAt: cached.fridge?.updatedAt || "" };
     state.mode = cached.mode || state.mode;
     state.guestEnabled = Boolean(cached.guestEnabled ?? state.guestEnabled);
     renderAppShell();
@@ -3227,7 +3672,8 @@ async function loadInitialWorkspace() {
     state.index = data.index;
     state.wishlist = data.wishlist || state.wishlist;
     state.sourcing = data.sourcing || { items: [] };
-    state.fridge = data.fridge || { items: [], logs: [] };
+    state.fridge = data.fridge || { items: [] };
+    state.fridgeLedgerDirty = true;
     state.mode = data.mode || state.mode;
     state.lastSyncAt = Date.now();
     persistLocalSnapshot();
@@ -3251,6 +3697,7 @@ async function maybeSilentRefresh() {
   if (document.visibilityState === "hidden") return;
   if (Date.now() - state.lastSyncAt < SILENT_SYNC_INTERVAL_MS) return;
   if (pantryFlushing || Object.keys(pendingPantryUpdates).length > 0) return;
+  if (activeFridgeFlushPromise || pendingFridgeConsumes.length > 0) return;
 
   const busyModalIds = [
     "recipe-editor-modal",
@@ -3273,7 +3720,8 @@ async function maybeSilentRefresh() {
     state.index = data.index;
     state.wishlist = data.wishlist || state.wishlist;
     state.sourcing = data.sourcing || { items: [] };
-    state.fridge = data.fridge || { items: [], logs: [] };
+    state.fridge = data.fridge || { items: [] };
+    state.fridgeLedgerDirty = true;
     persistLocalSnapshot();
     applyRoleUi();
     applyChefModeUi();
@@ -3292,7 +3740,7 @@ async function initApp() {
   try {
     const health = await api.health();
     state.configured = Boolean(health.configured);
-    state.mode = health.mode || "github";
+    state.mode = health.mode || "local";
     state.missingEnv = health.missing || [];
     state.guestEnabled = Boolean(health.guestEnabled);
 
@@ -3307,7 +3755,7 @@ async function initApp() {
       state.index = cached.index;
       state.wishlist = cached.wishlist || state.wishlist;
       state.sourcing = cached.sourcing || { items: [] };
-      state.fridge = cached.fridge || { items: [], logs: [] };
+      state.fridge = { items: cached.fridge?.items || [], updatedAt: cached.fridge?.updatedAt || "" };
       renderAppShell();
       showToast("当前处于离线浏览模式");
       return;
@@ -3364,12 +3812,16 @@ function switchMobileTab(tab) {
 
 async function handleLogout() {
   clearTimeout(pantryFlushTimer);
+  clearTimeout(fridgeConsumeFlushTimer);
   pendingPantryUpdates = {};
+  pendingFridgeConsumes = [];
   cookingTimers.clearAll();
   await api.logout();
   state.authenticated = false;
   state.role = "family";
-  state.fridge = { items: [], logs: [] };
+  state.fridge = { items: [] };
+  state.fridgeLedgerData = null;
+  state.fridgeLedgerDirty = true;
   state.wishlist = {
     items: [],
     checkedIngredients: {},
@@ -3641,7 +4093,10 @@ function bindEvents() {
         const res = await api.seedStarters();
         if (res.index) state.index = res.index;
         if (res.sourcing) state.sourcing = res.sourcing;
-        if (res.fridge) state.fridge = res.fridge;
+        if (res.fridge) {
+          state.fridge = res.fridge;
+          state.fridgeLedgerDirty = true;
+        }
         persistLocalSnapshot();
         renderAll();
         showToast("阿咩豹摆上了示例菜、好物与冰箱食材！");
@@ -3877,7 +4332,10 @@ function bindEvents() {
       btn.disabled = true;
       btn.textContent = "存入中…";
       try {
-        const res = await api.createFridgeItemsBatch(selected);
+        const mergeSameZone = Boolean(
+          document.getElementById("pantry-to-fridge-merge-same")?.checked
+        );
+        const res = await api.createFridgeItemsBatch(selected, { mergeSameZone });
         if (res.fridge) state.fridge = res.fridge;
         const shouldClear = document.getElementById("pantry-to-fridge-clear-checked")?.checked;
         if (shouldClear && (keysToClear.length > 0 || customIdsToRemove.length > 0)) {
@@ -3892,7 +4350,15 @@ function bindEvents() {
         persistLocalSnapshot();
         closeModal("pantry-to-fridge-modal");
         renderAll();
-        showToast(`🧊 已将 ${res.addedCount || selected.length} 样食材存入冰箱！`);
+        const createdCnt = res.createdCount ?? res.addedCount ?? selected.length;
+        const mergedCnt = res.mergedCount || 0;
+        const toastMsg =
+          mergedCnt > 0 && createdCnt > 0
+            ? `🧊 已新增 ${createdCnt} 样，合并累加 ${mergedCnt} 样同温区食材！`
+            : mergedCnt > 0
+              ? `🧊 已合并累加 ${mergedCnt} 样食材到冰箱现有库存！`
+              : `🧊 已将 ${createdCnt} 样食材存入冰箱！`;
+        showToast(toastMsg);
       } catch (err) {
         showToast(err.message);
       } finally {
@@ -4213,12 +4679,49 @@ function bindEvents() {
     renderFridgeView();
   });
 
+  document.getElementById("fridge-group-zone-btn")?.addEventListener("click", () => {
+    state.fridgeGroupByZone = !state.fridgeGroupByZone;
+    saveFridgePrefs();
+    renderFridgeView();
+  });
+
+  document.getElementById("fridge-view-mode-btn")?.addEventListener("click", () => {
+    state.fridgeViewMode = state.fridgeViewMode === "compact" ? "card" : "compact";
+    saveFridgePrefs();
+    renderFridgeView();
+  });
+
+  const ledgerSearchInput = document.getElementById("fridge-ledger-search");
+  if (ledgerSearchInput) {
+    ledgerSearchInput.addEventListener("input", () => {
+      state.fridgeLedgerSearch = ledgerSearchInput.value;
+      state.fridgeLedgerPage = 0;
+      clearTimeout(fridgeLedgerSearchDebounceTimer);
+      fridgeLedgerSearchDebounceTimer = setTimeout(() => {
+        loadFridgeLedger();
+      }, 220);
+    });
+  }
+
   document.getElementById("fridge-pane").addEventListener("click", async (e) => {
     if (state.role !== "family") return;
 
     const subtabBtn = e.target.closest("[data-fridge-subtab]");
     if (subtabBtn) {
       state.fridgeSubtab = subtabBtn.dataset.fridgeSubtab === "stats" ? "stats" : "stock";
+      renderFridgeView();
+      return;
+    }
+
+    const collapseZoneBtn = e.target.closest("[data-toggle-zone-collapse]");
+    if (collapseZoneBtn) {
+      const zKey = collapseZoneBtn.dataset.toggleZoneCollapse;
+      if (state.collapsedFridgeZones.has(zKey)) {
+        state.collapsedFridgeZones.delete(zKey);
+      } else {
+        state.collapsedFridgeZones.add(zKey);
+      }
+      saveFridgePrefs();
       renderFridgeView();
       return;
     }
@@ -4249,15 +4752,7 @@ function bindEvents() {
       const id = eatAllBtn.dataset.frgEatAll;
       const item = (state.fridge?.items || []).find((x) => x.id === id);
       if (!item) return;
-      try {
-        const res = await api.consumeFridgeItem({ id, action: "eat", clearAll: true });
-        if (res.fridge) state.fridge = res.fridge;
-        persistLocalSnapshot();
-        renderAll();
-        showToast(`😋 已吃完「${item.name}」并记入饮食账本！`);
-      } catch (err) {
-        showToast(err.message);
-      }
+      queueOptimisticFridgeEatAll(item);
       return;
     }
 
@@ -4269,13 +4764,30 @@ function bindEvents() {
       if (!window.confirm(`确定要把「${item.name}」标记为坏掉丢弃吗？\n它会保留在历史记录里并计入浪费率统计。`)) {
         return;
       }
+      const snapshot = structuredClone(item);
+      state.fridge.items = (state.fridge?.items || []).filter((x) => x.id !== id);
+      state.fridgeLedgerDirty = true;
+      persistLocalSnapshot();
+      renderAll();
+      showToast(`已记录丢弃「${item.name}」`);
       try {
         const res = await api.consumeFridgeItem({ id, action: "discard", clearAll: true });
-        if (res.fridge) state.fridge = res.fridge;
-        persistLocalSnapshot();
-        renderAll();
-        showToast(`已记录丢弃「${item.name}」`);
+        if (res.fridge) {
+          const pendingIds = new Set(pendingFridgeConsumes.map((p) => p.id));
+          state.fridge = {
+            ...res.fridge,
+            items: (res.fridge.items || []).filter((x) => !pendingIds.has(x.id))
+          };
+          persistLocalSnapshot();
+          renderAll();
+        }
       } catch (err) {
+        const currentIds = new Set((state.fridge?.items || []).map((x) => x.id));
+        if (!currentIds.has(id)) {
+          state.fridge.items = [snapshot, ...(state.fridge?.items || [])];
+          persistLocalSnapshot();
+          renderAll();
+        }
         showToast(err.message);
       }
       return;
@@ -4309,14 +4821,39 @@ function bindEvents() {
     const statsDaysBtn = e.target.closest("[data-stats-days]");
     if (statsDaysBtn) {
       state.fridgeStatsDays = Number(statsDaysBtn.dataset.statsDays);
-      state.fridgeLogsExpanded = false;
+      state.fridgeLedgerPage = 0;
+      state.fridgeLedgerDirty = true;
       renderFridgeView();
       return;
     }
 
-    if (e.target.closest("#fridge-logs-more-btn")) {
-      state.fridgeLogsExpanded = true;
-      renderFridgeView();
+    if (e.target.closest("#fridge-logs-collapse-btn")) {
+      state.fridgeLedgerCollapsed = !state.fridgeLedgerCollapsed;
+      renderFridgeStatsView();
+      return;
+    }
+
+    const ledgerActionBtn = e.target.closest("[data-ledger-action]");
+    if (ledgerActionBtn) {
+      const nextAct = ledgerActionBtn.dataset.ledgerAction;
+      if (nextAct !== state.fridgeLedgerAction) {
+        state.fridgeLedgerAction = nextAct;
+        state.fridgeLedgerPage = 0;
+        loadFridgeLedger();
+      }
+      return;
+    }
+
+    const pageBtn = e.target.closest("[data-ledger-page]");
+    if (pageBtn && !pageBtn.disabled) {
+      const dir = pageBtn.dataset.ledgerPage;
+      if (dir === "prev" && state.fridgeLedgerPage > 0) {
+        state.fridgeLedgerPage -= 1;
+        loadFridgeLedger();
+      } else if (dir === "next" && state.fridgeLedgerData?.logsPage?.hasMore) {
+        state.fridgeLedgerPage += 1;
+        loadFridgeLedger();
+      }
       return;
     }
 
@@ -4324,9 +4861,17 @@ function bindEvents() {
     if (undoLogBtn) {
       try {
         const res = await api.undoFridgeLog(undoLogBtn.dataset.frgUndoLog);
-        if (res.fridge) state.fridge = res.fridge;
+        if (res.fridge) {
+          const pendingIds = new Set(pendingFridgeConsumes.map((p) => p.id));
+          state.fridge = {
+            ...res.fridge,
+            items: (res.fridge.items || []).filter((x) => !pendingIds.has(x.id))
+          };
+        }
+        state.fridgeLedgerDirty = true;
         persistLocalSnapshot();
         renderAll();
+        await loadFridgeLedger();
         showToast("↩️ 已撤销记录并恢复回冰箱库存");
       } catch (err) {
         showToast(err.message);
@@ -4336,7 +4881,9 @@ function bindEvents() {
 
     const rebuyBtn = e.target.closest("[data-frg-rebuy]");
     if (rebuyBtn) {
-      const log = (state.fridge?.logs || []).find((l) => l.id === rebuyBtn.dataset.frgRebuy);
+      const log = (state.fridgeLedgerData?.logsPage?.items || []).find(
+        (l) => l.id === rebuyBtn.dataset.frgRebuy
+      );
       if (log) {
         openFridgeEditor(null, {
           name: log.name,
@@ -4356,10 +4903,9 @@ function bindEvents() {
         return;
       }
       try {
-        const res = await api.deleteFridgeLog(delLogBtn.dataset.frgDelLog);
-        if (res.fridge) state.fridge = res.fridge;
-        persistLocalSnapshot();
-        renderAll();
+        await api.deleteFridgeLog(delLogBtn.dataset.frgDelLog);
+        state.fridgeLedgerDirty = true;
+        await loadFridgeLedger();
         showToast("已删除该条历史流水");
       } catch (err) {
         showToast(err.message);
@@ -4392,11 +4938,21 @@ function bindEvents() {
         renderFridgeEditorPickers();
       }
       syncFridgeDefaultFreshDays();
+      updateFridgeMergeHint();
     } else if (e.target.id === "fridge-weight-input") {
       updateFridgeWeightPreview();
     } else if (e.target.id === "fridge-fresh-days") {
       state.fridgeEditor.freshManual = Boolean(e.target.value.trim());
     }
+  });
+
+  document.getElementById("fridge-merge-hint")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-frg-toggle-merge]");
+    if (!btn) return;
+    const targetId = btn.dataset.frgToggleMerge;
+    state.fridgeEditor.mergeIntoId =
+      state.fridgeEditor.mergeIntoId === targetId ? null : targetId;
+    updateFridgeMergeHint();
   });
 
   document.getElementById("fridge-zone-picker").addEventListener("click", (e) => {
@@ -4406,6 +4962,7 @@ function bindEvents() {
     state.fridgeEditor.dirty = true;
     renderFridgeEditorPickers();
     syncFridgeDefaultFreshDays();
+    updateFridgeMergeHint();
   });
 
   document.getElementById("fridge-prep-picker").addEventListener("click", (e) => {
@@ -4421,6 +4978,7 @@ function bindEvents() {
     state.fridgeEditor.dirty = true;
     renderFridgeEditorPickers();
     syncFridgeDefaultFreshDays();
+    updateFridgeMergeHint();
   });
 
   document.getElementById("fridge-group-picker").addEventListener("click", (e) => {
@@ -4529,6 +5087,7 @@ function bindEvents() {
       if (entries.length > 0) {
         const res = await api.consumeFridgeBatch(entries, state.cookDeduct.recipeTitle);
         if (res.fridge) state.fridge = res.fridge;
+        state.fridgeLedgerDirty = true;
         persistLocalSnapshot();
         renderAll();
       }
@@ -5076,9 +5635,11 @@ function bindEvents() {
 
   document.getElementById("force-refresh-btn").addEventListener("click", async () => {
     state.recipeCache.clear();
+    state.fridgeLedgerData = null;
+    state.fridgeLedgerDirty = true;
     await loadInitialWorkspace();
     renderSettingsModal();
-    showToast("已从云端刷新最新菜谱和清单");
+    showToast("已从服务器刷新最新菜谱和清单");
   });
 
   document.getElementById("export-backup-btn").addEventListener("click", async () => {
@@ -5187,6 +5748,8 @@ function bindEvents() {
       if (res.wishlist) state.wishlist = res.wishlist;
       if (res.sourcing) state.sourcing = res.sourcing;
       if (res.fridge) state.fridge = res.fridge;
+      state.fridgeLedgerData = null;
+      state.fridgeLedgerDirty = true;
       state.pendingBackupImport = null;
       state.recipeCache.clear();
       persistLocalSnapshot();
@@ -5210,7 +5773,10 @@ function bindEvents() {
       const res = await api.seedStarters();
       if (res.index) state.index = res.index;
       if (res.sourcing) state.sourcing = res.sourcing;
-      if (res.fridge) state.fridge = res.fridge;
+      if (res.fridge) {
+        state.fridge = res.fridge;
+        state.fridgeLedgerDirty = true;
+      }
       persistLocalSnapshot();
       renderAll();
       showToast(
@@ -5271,6 +5837,10 @@ function bindEvents() {
   });
 
   document.addEventListener("visibilitychange", async () => {
+    if (document.visibilityState === "hidden") {
+      flushPendingFridgeConsumes();
+      return;
+    }
     if (document.visibilityState === "visible") {
       const detailOpen = !document
         .getElementById("recipe-detail-modal")

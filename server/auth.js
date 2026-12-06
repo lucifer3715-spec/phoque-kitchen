@@ -56,7 +56,7 @@ async function getHmacKey(env) {
     "ameibao-session-v2",
     env.AUTH_SECRET || "",
     env.KITCHEN_PASSWORD || "",
-    env.GITHUB_TOKEN || "local-preview"
+    "local-preview"
   ].join(":");
   const keyBytes = await sha256(secretSeed);
   return crypto.subtle.importKey(

@@ -1,4 +1,4 @@
-const SHELL_CACHE = "ameibao-shell-v6";
+const SHELL_CACHE = "ameibao-shell-v7";
 const IMAGE_CACHE = "ameibao-images-v2";
 const MAX_CACHED_IMAGES = 160;
 

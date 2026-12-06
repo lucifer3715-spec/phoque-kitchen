@@ -10,7 +10,6 @@ import {
   verifyPasscode,
   verifySessionToken
 } from "./auth.js";
-import { createGithubStore } from "./github-store.js";
 import {
   createEmptyFridge,
   createEmptyWishlist,
@@ -37,28 +36,21 @@ async function readJsonBody(request) {
   }
 }
 
-function resolveStore(env, injectedStore) {
-  if (injectedStore) return injectedStore;
-  return createGithubStore(env);
+function resolveStore(_env, injectedStore) {
+  if (!injectedStore) {
+    throw new Error("本地数据存储尚未初始化");
+  }
+  return injectedStore;
 }
 
 function checkEnvConfig(env, injectedStore) {
   const guestEnabled = Boolean(env.GUEST_PASSWORD);
-  if (injectedStore) {
-    return {
-      configured: Boolean(env.KITCHEN_PASSWORD),
-      mode: "local",
-      missing: env.KITCHEN_PASSWORD ? [] : ["KITCHEN_PASSWORD"],
-      guestEnabled
-    };
-  }
   const missing = [];
   if (!env.KITCHEN_PASSWORD) missing.push("KITCHEN_PASSWORD");
-  if (!env.GITHUB_TOKEN) missing.push("GITHUB_TOKEN");
-  if (!env.GITHUB_REPO) missing.push("GITHUB_REPO");
+  if (!injectedStore) missing.push("LOCAL_STORE");
   return {
     configured: missing.length === 0,
-    mode: "github",
+    mode: "local",
     missing,
     guestEnabled
   };
@@ -470,8 +462,26 @@ export async function handleApiRequest(context, injectedStore = null) {
 
     if (method === "POST" && pathname === "/api/fridge/items-batch") {
       const body = await readJsonBody(request);
-      const res = await store.saveFridgeItemsBatch(body?.items);
+      const res = await store.saveFridgeItemsBatch(body?.items, {
+        mergeSameZone: Boolean(body?.mergeSameZone)
+      });
       return jsonResponse({ ok: true, ...res }, 201);
+    }
+
+    if (method === "GET" && pathname === "/api/fridge/ledger") {
+      const rawDays = url.searchParams.get("days");
+      const rawOffset = url.searchParams.get("offset");
+      const rawLimit = url.searchParams.get("limit");
+      const action = url.searchParams.get("action") || "all";
+      const q = url.searchParams.get("q") || "";
+      const ledger = await store.getFridgeLedger({
+        days: rawDays !== null ? Number(rawDays) : 30,
+        offset: rawOffset !== null ? Number(rawOffset) : 0,
+        limit: rawLimit !== null ? Number(rawLimit) : 10,
+        action,
+        q
+      });
+      return jsonResponse({ ok: true, ...ledger });
     }
 
     const fridgeItemMatch = pathname.match(/^\/api\/fridge\/items\/([^/]+)$/);

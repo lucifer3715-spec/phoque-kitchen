@@ -454,6 +454,24 @@
                   重置筛选
                 </button>
               </div>
+              <div class="filter-right-meta">
+                <button
+                  type="button"
+                  id="fridge-group-zone-btn"
+                  class="mini-pill-btn active"
+                  title="按冷藏/冷冻/常温分组并支持折叠"
+                >
+                  🗂️ 按温区分组
+                </button>
+                <button
+                  type="button"
+                  id="fridge-view-mode-btn"
+                  class="mini-pill-btn"
+                  title="切换紧凑清单或大卡片视图"
+                >
+                  📋 紧凑视图
+                </button>
+              </div>
             </div>
           </div>
 
@@ -486,13 +504,26 @@
           </div>
 
           <div class="settings-card" style="margin-top: 14px;">
-            <div class="subsection-header">
-              <h3 class="subsection-title">📜 近期出库与消耗流水（永久保存）</h3>
-              <span id="fridge-logs-count-label" class="muted-text"></span>
+            <div class="subsection-header fridge-ledger-header">
+              <div>
+                <h3 class="subsection-title">📜 出库与消耗流水</h3>
+                <span id="fridge-logs-count-label" class="muted-text"></span>
+              </div>
+              <button type="button" id="fridge-logs-collapse-btn" class="mini-pill-btn">▴ 收起流水</button>
             </div>
-            <div id="fridge-logs-list" class="fridge-logs-list"></div>
-            <div id="fridge-logs-more-wrap" class="hidden" style="text-align: center; margin-top: 10px;">
-              <button type="button" id="fridge-logs-more-btn" class="btn btn-ice btn-sm">展开更多历史流水</button>
+            <div id="fridge-ledger-body">
+              <div class="fridge-ledger-toolbar">
+                <div class="segmented-choice-row" id="fridge-ledger-action-tabs">
+                  <button type="button" class="mini-pill-btn active" data-ledger-action="all">全部</button>
+                  <button type="button" class="mini-pill-btn" data-ledger-action="eat">😋 吃掉</button>
+                  <button type="button" class="mini-pill-btn" data-ledger-action="discard">🗑️ 丢弃</button>
+                </div>
+                <div class="fridge-ledger-search-wrap">
+                  <input id="fridge-ledger-search" type="search" placeholder="搜流水食材或菜名…" autocomplete="off" />
+                </div>
+              </div>
+              <div id="fridge-logs-list" class="fridge-logs-list"></div>
+              <div id="fridge-logs-pagination" class="fridge-logs-pagination hidden"></div>
             </div>
           </div>
         </div>
@@ -907,6 +938,7 @@
             placeholder="例如：卤牛腱子、菠菜、肥牛卷、贝贝南瓜"
             required
           />
+          <div id="fridge-merge-hint" class="fridge-merge-hint hidden"></div>
         </div>
 
         <div class="two-col-fields">
@@ -1101,6 +1133,10 @@
           阿咩豹已按食材名称自动推算温区与规格，核对后即可一键存入冰箱库存：
         </p>
         <div id="pantry-to-fridge-list" class="cook-deduct-list"></div>
+        <label class="checkbox-inline">
+          <input id="pantry-to-fridge-merge-same" type="checkbox" checked />
+          <span>同温区已有同名食材时自动累加合并重量（避免重复卡片）</span>
+        </label>
         <label class="checkbox-inline">
           <input id="pantry-to-fridge-clear-checked" type="checkbox" checked />
           <span>入库后同时清理这些已买项（取消主料勾选并移出已入库的顺便买项）</span>

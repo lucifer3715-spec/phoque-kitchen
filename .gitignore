@@ -1,0 +1,11 @@
+.local-db/
+kitchen-data/
+.dev.vars
+.env
+.wrangler/
+node_modules/
+.DS_Store
+Thumbs.db
+*.log
+*.corrupt.*
+*.tmp

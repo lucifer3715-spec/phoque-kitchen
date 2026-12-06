@@ -81,6 +81,7 @@ export async function ensureLocalAuthSecret(rootDir) {
 export function createLocalStore(rootDir) {
   const dbDir = path.resolve(rootDir);
   let writeChain = Promise.resolve();
+  const ledgerJsonCache = new Map();
 
   function withWriteLock(fn) {
     const run = writeChain.then(fn, fn);
@@ -94,6 +95,39 @@ export function createLocalStore(rootDir) {
       throw new Error("非法路径");
     }
     return target;
+  }
+
+  function normalizeRel(relPath) {
+    return String(relPath || "").replace(/\\/g, "/");
+  }
+
+  function isCachedLedgerPath(relPath) {
+    return normalizeRel(relPath).startsWith("data/fridge-logs/");
+  }
+
+  async function readJsonCached(relPath) {
+    const key = normalizeRel(relPath);
+    if (isCachedLedgerPath(key) && ledgerJsonCache.has(key)) {
+      return structuredClone(ledgerJsonCache.get(key));
+    }
+    const parsed = await readJsonSafe(resolveSafe(key));
+    if (isCachedLedgerPath(key)) {
+      ledgerJsonCache.set(key, parsed === null ? null : structuredClone(parsed));
+    }
+    return parsed;
+  }
+
+  async function listFilesSafe(relDir) {
+    try {
+      const entries = await fs.readdir(resolveSafe(relDir), { withFileTypes: true });
+      return entries
+        .filter((e) => e.isFile())
+        .map((e) => e.name)
+        .sort();
+    } catch (err) {
+      if (err.code === "ENOENT") return [];
+      throw err;
+    }
   }
 
   return createKitchenStore({
@@ -111,6 +145,14 @@ export function createLocalStore(rootDir) {
 
     async readRecipeRaw(id) {
       return readJsonSafe(resolveSafe(`data/recipes/${id}.json`));
+    },
+
+    readJson(relPath) {
+      return readJsonCached(relPath);
+    },
+
+    listFiles(relDir) {
+      return listFilesSafe(relDir);
     },
 
     async readImage(imagePath) {
@@ -133,7 +175,8 @@ export function createLocalStore(rootDir) {
     transact(_commitMessage, buildChangesFn) {
       return withWriteLock(async () => {
         const tx = {
-          readJson: (relPath) => readJsonSafe(resolveSafe(relPath))
+          readJson: (relPath) => readJsonSafe(resolveSafe(relPath)),
+          listFiles: (relDir) => listFilesSafe(relDir)
         };
         const { changes, responseData } = await buildChangesFn(tx);
         const writes = [];
@@ -149,10 +192,16 @@ export function createLocalStore(rootDir) {
           } else if (change.contentUtf8 !== undefined) {
             await writeFileAtomic(target, change.contentUtf8);
           }
+          if (isCachedLedgerPath(change.path)) {
+            ledgerJsonCache.delete(normalizeRel(change.path));
+          }
         }
         for (const change of deletes) {
           const target = resolveSafe(change.path);
           await unlinkSafe(target);
+          if (isCachedLedgerPath(change.path)) {
+            ledgerJsonCache.delete(normalizeRel(change.path));
+          }
         }
         return responseData;
       });

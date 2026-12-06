@@ -1,6 +1,6 @@
 # 🐧 阿咩豹私房菜谱 · 自有 Linux 服务器部署指南
 
-你有自己的 Linux 服务器其实**更省心**：不用等 Cloudflare、不用担心海外节点抽风，保存菜谱和照片直接秒存，而且不需要安装任何 npm 第三方依赖，只需要服务器上装有 **Node.js 18+**。
+把服务跑在自己的 Linux 服务器上**最省心**：保存菜谱、照片和冰箱账本直接本地磁盘秒存，而且不需要安装任何 npm 第三方依赖，只需要服务器上装有 **Node.js 18+**。
 
 ---
 
@@ -26,11 +26,11 @@ cp .env.example .env
 nano .env
 ```
 
-把 `.env` 里的 `KITCHEN_PASSWORD=your-family-passcode` 改成你们自己的家庭密码。如果希望把菜谱分享给爱做菜的朋友看，还可以把 `# GUEST_PASSWORD=...` 取消注释，单独设一个只读访客密码（朋友登录后不能点菜、修改或导出数据）。
+把 `.env` 里的 `KITCHEN_PASSWORD=your-family-passcode` 改成你们自己的家庭密码。如果希望把菜谱分享给爱做菜的朋友看，还可以把 `# GUEST_PASSWORD=...` 取消注释，单独设一个只读访客密码（朋友登录后不能点菜、修改、查看冰箱或导出数据）。
 
 - **如果还没有域名**，先直接通过 `IP:端口` 访问：保持 `HOST=0.0.0.0`、`PORT=8788`（记得在服务器安全组/防火墙放行 `8788` 端口）。
 - **如果你有域名准备配 HTTPS**（强烈推荐，iPhone 离线缓存最完整）：`HOST=127.0.0.1` 即可。
-- **数据存放**：默认直接保存在服务器 `/opt/ameibao-recipes/kitchen-data/`；如果你想继续用刚才生成的 GitHub Token 同步到私有仓库，把 `.env` 末尾 `GITHUB_TOKEN` 和 `GITHUB_REPO` 两行的 `#` 去掉并填好即可。
+- **数据存放**：菜谱、照片、好物渠道与冷热分离的冰箱库存/年度流水默认保存在服务器 `/opt/ameibao-recipes/kitchen-data/`（可通过 `.env` 中的 `DATA_DIR` 自定义目录）。
 
 ---
 

@@ -195,11 +195,21 @@ export const api = {
       body: payload
     });
   },
-  createFridgeItemsBatch(items) {
+  createFridgeItemsBatch(items, options = {}) {
     return apiRequest("/api/fridge/items-batch", {
       method: "POST",
-      body: { items }
+      body: { items, mergeSameZone: Boolean(options?.mergeSameZone) }
     });
+  },
+  getFridgeLedger({ days = 30, offset = 0, limit = 10, action = "all", q = "" } = {}) {
+    const qs = new URLSearchParams({
+      days: String(days),
+      offset: String(offset),
+      limit: String(limit),
+      action: action || "all",
+      q: q || ""
+    });
+    return apiRequest(`/api/fridge/ledger?${qs.toString()}`);
   },
   updateFridgeItem(id, payload) {
     return apiRequest(`/api/fridge/items/${encodeURIComponent(id)}`, {

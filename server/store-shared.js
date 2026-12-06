@@ -6,6 +6,7 @@ import {
   WEIGHT_UNIT_FACTORS,
   buildPantryKey,
   canonicalizeIngredientName,
+  computeFridgeStats,
   getDefaultFreshDays,
   inferFoodGroup,
   parseWeightToGrams
@@ -18,6 +19,7 @@ export {
   WEIGHT_UNIT_FACTORS,
   buildPantryKey,
   canonicalizeIngredientName,
+  computeFridgeStats,
   getDefaultFreshDays,
   inferFoodGroup,
   parseWeightToGrams
@@ -79,10 +81,9 @@ export function createEmptySourcing() {
 
 export function createEmptyFridge() {
   return {
-    version: 1,
+    version: 2,
     updatedAt: new Date().toISOString(),
-    items: [],
-    logs: []
+    items: []
   };
 }
 
@@ -213,22 +214,92 @@ export function normalizeFridge(raw) {
     itemSeen.add(norm.id);
     items.push(norm);
   }
+  return {
+    version: 2,
+    updatedAt: raw.updatedAt || base.updatedAt,
+    items
+  };
+}
+
+function normalizeFridgeLogsArray(rawLogs, fallbackNow = new Date().toISOString()) {
   const logs = [];
   const logSeen = new Set();
-  for (const rawLog of Array.isArray(raw.logs) ? raw.logs : []) {
-    const norm = normalizeFridgeLog(rawLog, base.updatedAt);
+  for (const rawLog of Array.isArray(rawLogs) ? rawLogs : []) {
+    const norm = normalizeFridgeLog(rawLog, fallbackNow);
     if (!norm || logSeen.has(norm.id)) continue;
     logSeen.add(norm.id);
     logs.push(norm);
   }
   logs.sort((a, b) => String(b.actedAt || "").localeCompare(String(a.actedAt || "")));
-  const archivedStats = normalizeArchivedStats(raw.archivedStats);
+  return logs;
+}
+
+function getLogYear(log, fallbackYear) {
+  const rawYear = String(log?.actedAt || "").slice(0, 4);
+  return /^\d{4}$/.test(rawYear) ? rawYear : fallbackYear;
+}
+
+function computeArchivedStatsDelta(rawArchivedStats, archiveLogs) {
+  const base = normalizeArchivedStats(rawArchivedStats);
+  if (!base) return null;
+
+  const round1 = (n) => Math.round(n * 10) / 10;
+  const delta = {
+    eatCount: base.eatCount || 0,
+    eatGrams: base.eatGrams || 0,
+    discardCount: base.discardCount || 0,
+    discardGrams: base.discardGrams || 0,
+    byGroup: {}
+  };
+  for (const [k, v] of Object.entries(base.byGroup || {})) {
+    delta.byGroup[k] = { count: v.count || 0, grams: v.grams || 0 };
+  }
+
+  for (const log of archiveLogs) {
+    const g = Number.isFinite(log.grams) && log.grams > 0 ? log.grams : 0;
+    if (log.action === "discard") {
+      delta.discardCount = Math.max(0, delta.discardCount - 1);
+      delta.discardGrams = Math.max(0, round1(delta.discardGrams - g));
+    } else {
+      delta.eatCount = Math.max(0, delta.eatCount - 1);
+      delta.eatGrams = Math.max(0, round1(delta.eatGrams - g));
+      const gKey =
+        log.foodGroup && FOOD_GROUPS[log.foodGroup]
+          ? log.foodGroup
+          : inferFoodGroup(log.name, log.prepType);
+      if (delta.byGroup[gKey]) {
+        delta.byGroup[gKey].count = Math.max(0, (delta.byGroup[gKey].count || 0) - 1);
+        delta.byGroup[gKey].grams = Math.max(0, round1((delta.byGroup[gKey].grams || 0) - g));
+        if (delta.byGroup[gKey].count === 0 && delta.byGroup[gKey].grams === 0) {
+          delete delta.byGroup[gKey];
+        }
+      }
+    }
+  }
+
+  return normalizeArchivedStats(delta);
+}
+
+function mergeArchivedStats(a, b) {
+  const na = normalizeArchivedStats(a);
+  const nb = normalizeArchivedStats(b);
+  if (!na) return nb;
+  if (!nb) return na;
+  const round1 = (n) => Math.round(n * 10) / 10;
+  const byGroup = {};
+  for (const src of [na.byGroup, nb.byGroup]) {
+    for (const [k, v] of Object.entries(src || {})) {
+      if (!byGroup[k]) byGroup[k] = { count: 0, grams: 0 };
+      byGroup[k].count += v.count || 0;
+      byGroup[k].grams = round1(byGroup[k].grams + (v.grams || 0));
+    }
+  }
   return {
-    version: 1,
-    updatedAt: raw.updatedAt || base.updatedAt,
-    items,
-    logs,
-    ...(archivedStats ? { archivedStats } : {})
+    eatCount: na.eatCount + nb.eatCount,
+    eatGrams: round1(na.eatGrams + nb.eatGrams),
+    discardCount: na.discardCount + nb.discardCount,
+    discardGrams: round1(na.discardGrams + nb.discardGrams),
+    byGroup
   };
 }
 
@@ -638,86 +709,100 @@ export function getSeedFridge(nowMs = Date.now()) {
   };
 }
 
-async function archiveOldFridgeLogsIfNeeded(tx, fridge, nowMs = Date.now()) {
-  if (!Array.isArray(fridge.logs) || fridge.logs.length <= 1200) return [];
-  fridge.logs.sort((a, b) => String(b.actedAt || "").localeCompare(String(a.actedAt || "")));
-
-  const cutoffMs = nowMs - 400 * 86_400_000;
-  const keep = fridge.logs.slice(0, 1000);
-  const tail = fridge.logs.slice(1000);
-  const toArchive = [];
-  for (const log of tail) {
-    const ts = Date.parse(log?.actedAt || "");
-    if (Number.isFinite(ts) && ts < cutoffMs) {
-      toArchive.push(log);
-    } else {
-      keep.push(log);
-    }
-  }
-  if (toArchive.length === 0) return [];
-
-  const stats = fridge.archivedStats
-    ? {
-        eatCount: fridge.archivedStats.eatCount || 0,
-        eatGrams: fridge.archivedStats.eatGrams || 0,
-        discardCount: fridge.archivedStats.discardCount || 0,
-        discardGrams: fridge.archivedStats.discardGrams || 0,
-        byGroup: { ...(fridge.archivedStats.byGroup || {}) }
-      }
-    : { eatCount: 0, eatGrams: 0, discardCount: 0, discardGrams: 0, byGroup: {} };
-
-  const round1 = (n) => Math.round(n * 10) / 10;
+async function appendLogsByYear(tx, newLogs, now = new Date().toISOString()) {
+  if (!Array.isArray(newLogs) || newLogs.length === 0) return [];
+  const fallbackYear = String(new Date(now).getUTCFullYear());
   const byYear = new Map();
-  const fallbackYear = String(new Date(nowMs).getUTCFullYear());
-
-  for (const log of toArchive) {
-    const rawYear = String(log.actedAt || "").slice(0, 4);
-    const year = /^\d{4}$/.test(rawYear) ? rawYear : fallbackYear;
+  for (const rawLog of newLogs) {
+    const norm = normalizeFridgeLog(rawLog, now);
+    if (!norm) continue;
+    const year = getLogYear(norm, fallbackYear);
     if (!byYear.has(year)) byYear.set(year, []);
-    byYear.get(year).push(log);
-
-    const g = Number.isFinite(log.grams) && log.grams > 0 ? log.grams : 0;
-    if (log.action === "discard") {
-      stats.discardCount += 1;
-      stats.discardGrams = round1(stats.discardGrams + g);
-    } else {
-      stats.eatCount += 1;
-      stats.eatGrams = round1(stats.eatGrams + g);
-      const gKey =
-        log.foodGroup && FOOD_GROUPS[log.foodGroup]
-          ? log.foodGroup
-          : inferFoodGroup(log.name, log.prepType);
-      const prev = stats.byGroup[gKey] || { count: 0, grams: 0 };
-      stats.byGroup[gKey] = {
-        count: (prev.count || 0) + 1,
-        grams: round1((prev.grams || 0) + g)
-      };
-    }
+    byYear.get(year).push(norm);
   }
 
-  const archiveChanges = [];
-  for (const [year, yearLogs] of byYear.entries()) {
-    const archivePath = `data/fridge-archive/${year}.json`;
-    const existingRaw = await tx.readJson(archivePath);
+  const changes = [];
+  for (const [year, incomingLogs] of byYear.entries()) {
+    const ledgerPath = `data/fridge-logs/${year}.json`;
+    const existingRaw = await tx.readJson(ledgerPath);
     const existingLogs = Array.isArray(existingRaw?.logs) ? existingRaw.logs : [];
-    const seen = new Set(existingLogs.map((l) => l.id));
-    const merged = [...existingLogs];
-    for (const l of yearLogs) {
-      if (!seen.has(l.id)) {
-        seen.add(l.id);
-        merged.push(l);
-      }
-    }
-    merged.sort((a, b) => String(b.actedAt || "").localeCompare(String(a.actedAt || "")));
-    archiveChanges.push({
-      path: archivePath,
-      contentUtf8: JSON.stringify({ version: 1, year, logs: merged }, null, 2)
+    const merged = normalizeFridgeLogsArray([...incomingLogs, ...existingLogs], now);
+    changes.push({
+      path: ledgerPath,
+      contentUtf8: JSON.stringify({ version: 1, year, updatedAt: now, logs: merged }, null, 2)
     });
   }
+  return changes;
+}
 
-  fridge.logs = keep;
-  fridge.archivedStats = stats;
-  return archiveChanges;
+async function listLedgerYearFiles(reader) {
+  const files = typeof reader.listFiles === "function" ? await reader.listFiles("data/fridge-logs") : [];
+  return files.filter((f) => /^\d{4}\.json$/.test(f)).sort((a, b) => b.localeCompare(a));
+}
+
+async function readAllFridgeLogsAndStats(reader) {
+  const yearFiles = await listLedgerYearFiles(reader);
+  const [yearPayloads, legacyRaw] = await Promise.all([
+    Promise.all(yearFiles.map((f) => reader.readJson(`data/fridge-logs/${f}`))),
+    reader.readJson("data/fridge-logs/legacy-stats.json")
+  ]);
+  const allLogs = [];
+  const seen = new Set();
+  for (const payload of yearPayloads) {
+    if (!Array.isArray(payload?.logs)) continue;
+    for (const log of payload.logs) {
+      if (!log?.id || seen.has(log.id)) continue;
+      seen.add(log.id);
+      allLogs.push(log);
+    }
+  }
+  allLogs.sort((a, b) => String(b.actedAt || "").localeCompare(String(a.actedAt || "")));
+  const legacyStats = normalizeArchivedStats(legacyRaw);
+  return { allLogs, legacyStats, yearFiles };
+}
+
+function mergeFridgeItemFields(existing, incoming, now) {
+  const round1 = (n) => Math.round(n * 10) / 10;
+  const existGrams = Number.isFinite(existing.grams) && existing.grams > 0 ? existing.grams : null;
+  const incGrams = Number.isFinite(incoming.grams) && incoming.grams > 0 ? incoming.grams : null;
+  const grams =
+    existGrams !== null && incGrams !== null
+      ? round1(existGrams + incGrams)
+      : incGrams !== null
+        ? incGrams
+        : existGrams;
+
+  let quantityNote = existing.quantityNote || "";
+  if (incoming.quantityNote) {
+    if (!quantityNote) {
+      quantityNote = incoming.quantityNote;
+    } else if (quantityNote !== incoming.quantityNote) {
+      quantityNote = `${quantityNote}+${incoming.quantityNote}`.slice(0, 30);
+    }
+  }
+
+  let note = existing.note || "";
+  if (incoming.note) {
+    if (!note) {
+      note = incoming.note;
+    } else if (!note.includes(incoming.note)) {
+      note = `${note}；${incoming.note}`.slice(0, 200);
+    }
+  }
+
+  const existStoredMs = Date.parse(existing.storedAt || "");
+  const incStoredMs = Date.parse(incoming.storedAt || "");
+  const storedAt =
+    Number.isFinite(incStoredMs) && (!Number.isFinite(existStoredMs) || incStoredMs < existStoredMs)
+      ? incoming.storedAt
+      : existing.storedAt;
+
+  existing.grams = grams;
+  existing.quantityNote = quantityNote;
+  existing.note = note;
+  existing.storedAt = storedAt;
+  existing.updatedAt = now;
+  return existing;
 }
 
 function applyFridgeConsumption(fridge, payload, now) {
@@ -753,17 +838,114 @@ function applyFridgeConsumption(fridge, payload, now) {
     actedAt: now,
     recipeTitle: String(payload?.recipeTitle || "").trim().slice(0, 60)
   };
-  fridge.logs.unshift(log);
   return { item, log };
 }
 
 export function createKitchenStore(driver) {
+  let migrationChecked = false;
+  let migrationPromise = null;
+
+  async function ensureFridgeMigrated(force = false) {
+    if (migrationChecked && !force) return;
+    if (migrationPromise) return migrationPromise;
+    migrationPromise = (async () => {
+      const [rawFridge, archiveFiles] = await Promise.all([
+        driver.readJson("data/fridge.json"),
+        typeof driver.listFiles === "function" ? driver.listFiles("data/fridge-archive") : []
+      ]);
+      const archiveJsonFiles = archiveFiles.filter((f) => f.endsWith(".json"));
+      const needsUpgrade =
+        Boolean(rawFridge) &&
+        (rawFridge.version !== 2 ||
+          Array.isArray(rawFridge.logs) ||
+          rawFridge.archivedStats !== undefined);
+      if (!needsUpgrade && archiveJsonFiles.length === 0) {
+        migrationChecked = true;
+        return;
+      }
+
+      await driver.transact("📦 自动拆分迁移冰箱历史流水", async (tx) => {
+        const [txFridge, txArchiveFiles] = await Promise.all([
+          tx.readJson("data/fridge.json"),
+          typeof tx.listFiles === "function" ? tx.listFiles("data/fridge-archive") : []
+        ]);
+        const txArcJson = txArchiveFiles.filter((f) => f.endsWith(".json"));
+        const txNeedsUpgrade =
+          Boolean(txFridge) &&
+          (txFridge.version !== 2 ||
+            Array.isArray(txFridge.logs) ||
+            txFridge.archivedStats !== undefined);
+        if (!txNeedsUpgrade && txArcJson.length === 0) {
+          return { changes: [], responseData: null };
+        }
+
+        const now = new Date().toISOString();
+        const arcPayloads = await Promise.all(
+          txArcJson.map((f) => tx.readJson(`data/fridge-archive/${f}`))
+        );
+        const archiveLogs = [];
+        for (const p of arcPayloads) {
+          if (Array.isArray(p?.logs)) {
+            archiveLogs.push(...normalizeFridgeLogsArray(p.logs, now));
+          }
+        }
+        const inlineLogs = Array.isArray(txFridge?.logs)
+          ? normalizeFridgeLogsArray(txFridge.logs, now)
+          : [];
+        const allLogs = normalizeFridgeLogsArray([...inlineLogs, ...archiveLogs], now);
+
+        const changes = await appendLogsByYear(tx, allLogs, now);
+
+        if (txFridge?.archivedStats) {
+          const remainingLegacy = computeArchivedStatsDelta(txFridge.archivedStats, archiveLogs);
+          if (remainingLegacy) {
+            const existingLegacy = await tx.readJson("data/fridge-logs/legacy-stats.json");
+            const mergedLegacy = mergeArchivedStats(existingLegacy, remainingLegacy);
+            changes.push({
+              path: "data/fridge-logs/legacy-stats.json",
+              contentUtf8: JSON.stringify(mergedLegacy, null, 2)
+            });
+          }
+        }
+
+        for (const f of txArcJson) {
+          changes.push({ path: `data/fridge-archive/${f}`, delete: true });
+        }
+
+        const nextFridge = normalizeFridge(txFridge);
+        nextFridge.updatedAt = txFridge?.updatedAt || now;
+        changes.push({
+          path: "data/fridge.json",
+          contentUtf8: JSON.stringify(nextFridge, null, 2)
+        });
+
+        return { changes, responseData: nextFridge };
+      });
+
+      migrationChecked = true;
+    })().finally(() => {
+      migrationPromise = null;
+    });
+    return migrationPromise;
+  }
+
   return {
     mode: driver.mode,
 
     async getBootstrap() {
-      const { rawIndex, rawWishlist, rawSourcing, rawFridge } =
+      let { rawIndex, rawWishlist, rawSourcing, rawFridge } =
         await driver.readBootstrapRaw();
+      const needsUpgrade =
+        Boolean(rawFridge) &&
+        (rawFridge.version !== 2 ||
+          Array.isArray(rawFridge.logs) ||
+          rawFridge.archivedStats !== undefined);
+      if (!migrationChecked || needsUpgrade) {
+        await ensureFridgeMigrated(needsUpgrade);
+        if (needsUpgrade) {
+          rawFridge = await driver.readJson("data/fridge.json");
+        }
+      }
       return {
         index: normalizeIndex(rawIndex),
         wishlist: normalizeWishlist(rawWishlist),
@@ -1152,6 +1334,7 @@ export function createKitchenStore(driver) {
         throw createHttpError("食材名称不能为空哦", 400);
       }
 
+      await ensureFridgeMigrated();
       return driver.transact(
         `${isUpdate ? "✏️ 更新冰箱库存" : "🧊 放入冰箱食材"}：${name}`,
         async (tx) => {
@@ -1166,7 +1349,7 @@ export function createKitchenStore(driver) {
             throw createHttpError("找不到这条在库食材，可能已被清出了", 404);
           }
 
-          const item = normalizeFridgeItem(
+          let item = normalizeFridgeItem(
             {
               ...input,
               id: existing ? existing.id : generateFridgeItemId(),
@@ -1176,11 +1359,21 @@ export function createKitchenStore(driver) {
             now
           );
 
+          let merged = false;
           if (existing) {
             const idx = fridge.items.findIndex((x) => x.id === existing.id);
             fridge.items[idx] = item;
           } else {
-            fridge.items.unshift(item);
+            const mergeTarget =
+              input?.mergeIntoId && isValidEntityId(input.mergeIntoId)
+                ? fridge.items.find((x) => x.id === input.mergeIntoId)
+                : null;
+            if (mergeTarget) {
+              item = mergeFridgeItemFields(mergeTarget, item, now);
+              merged = true;
+            } else {
+              fridge.items.unshift(item);
+            }
           }
           fridge.updatedAt = now;
 
@@ -1191,13 +1384,13 @@ export function createKitchenStore(driver) {
                 contentUtf8: JSON.stringify(fridge, null, 2)
               }
             ],
-            responseData: { item, fridge }
+            responseData: { item, fridge, merged }
           };
         }
       );
     },
 
-    async saveFridgeItemsBatch(rawItems) {
+    async saveFridgeItemsBatch(rawItems, { mergeSameZone = false } = {}) {
       if (!Array.isArray(rawItems)) {
         throw createHttpError("批量食材列表格式无效", 400);
       }
@@ -1208,11 +1401,14 @@ export function createKitchenStore(driver) {
         throw createHttpError("单次最多批量放入 50 样食材哦", 400);
       }
 
+      await ensureFridgeMigrated();
       return driver.transact("🧊 备料采买批量放入冰箱", async (tx) => {
         const rawFridge = await tx.readJson("data/fridge.json");
         const fridge = normalizeFridge(rawFridge);
         const now = new Date().toISOString();
-        const added = [];
+        const created = [];
+        const touched = [];
+        let mergedCount = 0;
 
         for (const rawInput of rawItems) {
           const item = normalizeFridgeItem(
@@ -1224,14 +1420,42 @@ export function createKitchenStore(driver) {
             },
             now
           );
-          if (item) added.push(item);
+          if (!item) continue;
+
+          if (mergeSameZone) {
+            const itemCanon = canonicalizeIngredientName(item.name);
+            const existing =
+              fridge.items.find(
+                (x) =>
+                  x.zone === item.zone &&
+                  x.prepType === item.prepType &&
+                  canonicalizeIngredientName(x.name) === itemCanon
+              ) ||
+              created.find(
+                (x) =>
+                  x.zone === item.zone &&
+                  x.prepType === item.prepType &&
+                  canonicalizeIngredientName(x.name) === itemCanon
+              );
+            if (existing) {
+              mergeFridgeItemFields(existing, item, now);
+              if (!touched.includes(existing)) touched.push(existing);
+              mergedCount += 1;
+              continue;
+            }
+          }
+
+          created.push(item);
+          touched.push(item);
         }
 
-        if (added.length === 0) {
+        if (touched.length === 0) {
           throw createHttpError("没有有效的食材名称可入库", 400);
         }
 
-        fridge.items.unshift(...added);
+        if (created.length > 0) {
+          fridge.items.unshift(...created);
+        }
         fridge.updatedAt = now;
 
         return {
@@ -1241,12 +1465,19 @@ export function createKitchenStore(driver) {
               contentUtf8: JSON.stringify(fridge, null, 2)
             }
           ],
-          responseData: { addedCount: added.length, items: added, fridge }
+          responseData: {
+            addedCount: created.length + mergedCount,
+            createdCount: created.length,
+            mergedCount,
+            items: touched,
+            fridge
+          }
         };
       });
     },
 
     async deleteFridgeItem(itemId) {
+      await ensureFridgeMigrated();
       return driver.transact(`🗑️ 移除误录食材：${itemId}`, async (tx) => {
         const rawFridge = await tx.readJson("data/fridge.json");
         const fridge = normalizeFridge(rawFridge);
@@ -1274,6 +1505,7 @@ export function createKitchenStore(driver) {
       if (!isValidEntityId(itemId)) {
         throw createHttpError("无效的食材 ID", 400);
       }
+      await ensureFridgeMigrated();
       return driver.transact(
         payload?.action === "discard" ? "🗑️ 清理过期食材" : "😋 记录吃掉冰箱食材",
         async (tx) => {
@@ -1284,11 +1516,14 @@ export function createKitchenStore(driver) {
           if (!result) {
             throw createHttpError("找不到这条在库食材", 404);
           }
-          const archiveChanges = await archiveOldFridgeLogsIfNeeded(tx, fridge);
+          const inlineLogs = Array.isArray(rawFridge?.logs)
+            ? normalizeFridgeLogsArray(rawFridge.logs, now)
+            : [];
+          const logChanges = await appendLogsByYear(tx, [result.log, ...inlineLogs], now);
           fridge.updatedAt = now;
           return {
             changes: [
-              ...archiveChanges,
+              ...logChanges,
               {
                 path: "data/fridge.json",
                 contentUtf8: JSON.stringify(fridge, null, 2)
@@ -1304,6 +1539,7 @@ export function createKitchenStore(driver) {
       if (!Array.isArray(entries)) {
         throw createHttpError("批量扣减格式无效", 400);
       }
+      await ensureFridgeMigrated();
       return driver.transact(
         `🍳 做菜消耗食材${recipeTitle ? `：${recipeTitle}` : ""}`,
         async (tx) => {
@@ -1325,11 +1561,14 @@ export function createKitchenStore(driver) {
           if (logs.length === 0) {
             return { changes: [], responseData: { fridge, logs: [] } };
           }
-          const archiveChanges = await archiveOldFridgeLogsIfNeeded(tx, fridge);
+          const inlineLogs = Array.isArray(rawFridge?.logs)
+            ? normalizeFridgeLogsArray(rawFridge.logs, now)
+            : [];
+          const logChanges = await appendLogsByYear(tx, [...logs, ...inlineLogs], now);
           fridge.updatedAt = now;
           return {
             changes: [
-              ...archiveChanges,
+              ...logChanges,
               {
                 path: "data/fridge.json",
                 contentUtf8: JSON.stringify(fridge, null, 2)
@@ -1341,36 +1580,131 @@ export function createKitchenStore(driver) {
       );
     },
 
+    async getFridgeLedger({
+      days = 30,
+      offset = 0,
+      limit = 10,
+      action = "all",
+      q = ""
+    } = {}) {
+      await ensureFridgeMigrated();
+      const { allLogs, legacyStats } = await readAllFridgeLogsAndStats(driver);
+      const parsedDays = Number(days);
+      const safeDays = Number.isFinite(parsedDays) && parsedDays >= 0 ? Math.floor(parsedDays) : 30;
+      const safeLimit = Math.min(
+        50,
+        Math.max(1, Number.isFinite(Number(limit)) ? Math.floor(Number(limit)) : 10)
+      );
+      const safeOffset = Math.max(
+        0,
+        Number.isFinite(Number(offset)) ? Math.floor(Number(offset)) : 0
+      );
+      const safeAction = action === "eat" || action === "discard" ? action : "all";
+      const qClean = String(q || "").trim().toLowerCase();
+      const qCanon = qClean ? canonicalizeIngredientName(qClean) : "";
+
+      const fullStats = computeFridgeStats(
+        allLogs,
+        safeDays,
+        Date.now(),
+        safeDays === 0 ? legacyStats : null
+      );
+      const { filteredLogs: windowLogs, ...stats } = fullStats;
+
+      const matchedLogs = windowLogs.filter((log) => {
+        if (safeAction === "eat" && log.action === "discard") return false;
+        if (safeAction === "discard" && log.action !== "discard") return false;
+        if (qClean) {
+          const nameRaw = String(log.name || "").toLowerCase();
+          const nameCanon = canonicalizeIngredientName(log.name);
+          const grpLabel = (FOOD_GROUPS[log.foodGroup]?.label || "").toLowerCase();
+          const hay = [
+            nameRaw,
+            nameCanon,
+            String(log.recipeTitle || "").toLowerCase(),
+            String(log.quantityNote || "").toLowerCase(),
+            grpLabel
+          ].join(" ");
+          if (!hay.includes(qClean) && !(qCanon && qCanon !== qClean && hay.includes(qCanon))) {
+            return false;
+          }
+        }
+        return true;
+      });
+
+      const items = matchedLogs.slice(safeOffset, safeOffset + safeLimit);
+      const legacyCount = legacyStats
+        ? (legacyStats.eatCount || 0) + (legacyStats.discardCount || 0)
+        : 0;
+
+      return {
+        stats,
+        logsPage: {
+          items,
+          total: matchedLogs.length,
+          windowTotal: windowLogs.length,
+          allTimeTotal: allLogs.length + legacyCount,
+          offset: safeOffset,
+          limit: safeLimit,
+          hasMore: safeOffset + safeLimit < matchedLogs.length
+        }
+      };
+    },
+
     async undoFridgeLog(logId) {
+      await ensureFridgeMigrated();
       return driver.transact(`↩️ 撤销食材消耗记录：${logId}`, async (tx) => {
-        const rawFridge = await tx.readJson("data/fridge.json");
-        const fridge = normalizeFridge(rawFridge);
-        const logIdx = fridge.logs.findIndex((l) => l.id === logId);
-        if (logIdx < 0) {
+        const yearFiles = await listLedgerYearFiles(tx);
+        let foundLog = null;
+        let foundPath = null;
+        let foundYearData = null;
+
+        for (const filename of yearFiles) {
+          const filePath = `data/fridge-logs/${filename}`;
+          const rawLedger = await tx.readJson(filePath);
+          const logs = Array.isArray(rawLedger?.logs) ? [...rawLedger.logs] : [];
+          const idx = logs.findIndex((l) => l.id === logId);
+          if (idx >= 0) {
+            [foundLog] = logs.splice(idx, 1);
+            foundPath = filePath;
+            foundYearData = {
+              version: 1,
+              year: rawLedger?.year || filename.slice(0, 4),
+              updatedAt: new Date().toISOString(),
+              logs
+            };
+            break;
+          }
+        }
+
+        if (!foundLog) {
           throw createHttpError("找不到这条历史消耗记录", 404);
         }
-        const [log] = fridge.logs.splice(logIdx, 1);
+
+        const rawFridge = await tx.readJson("data/fridge.json");
+        const fridge = normalizeFridge(rawFridge);
         const now = new Date().toISOString();
 
-        const existingItem = log.itemId
-          ? fridge.items.find((i) => i.id === log.itemId)
+        const existingItem = foundLog.itemId
+          ? fridge.items.find((i) => i.id === foundLog.itemId)
           : null;
         if (existingItem) {
-          if (Number.isFinite(log.grams) && log.grams > 0) {
-            existingItem.grams = Math.round(((existingItem.grams || 0) + log.grams) * 10) / 10;
+          if (Number.isFinite(foundLog.grams) && foundLog.grams > 0) {
+            existingItem.grams =
+              Math.round(((existingItem.grams || 0) + foundLog.grams) * 10) / 10;
           }
           existingItem.updatedAt = now;
         } else {
           const restored = normalizeFridgeItem(
             {
-              id: isValidEntityId(log.itemId) ? log.itemId : generateFridgeItemId(),
-              name: log.name,
-              zone: log.zone,
-              prepType: log.prepType,
-              foodGroup: log.foodGroup,
-              grams: log.grams,
-              quantityNote: log.quantityNote,
-              storedAt: log.storedAt,
+              id: isValidEntityId(foundLog.itemId) ? foundLog.itemId : generateFridgeItemId(),
+              name: foundLog.name,
+              zone: foundLog.zone,
+              prepType: foundLog.prepType,
+              foodGroup: foundLog.foodGroup,
+              grams: foundLog.grams,
+              quantityNote: foundLog.quantityNote,
+              storedAt: foundLog.storedAt,
               createdAt: now,
               updatedAt: now
             },
@@ -1385,43 +1719,58 @@ export function createKitchenStore(driver) {
         return {
           changes: [
             {
-              path: "data/fridge.json",
-              contentUtf8: JSON.stringify(fridge, null, 2)
-            }
-          ],
-          responseData: { fridge }
-        };
-      });
-    },
-
-    async deleteFridgeLog(logId) {
-      return driver.transact(`🗑️ 删除历史消耗流水：${logId}`, async (tx) => {
-        const rawFridge = await tx.readJson("data/fridge.json");
-        const fridge = normalizeFridge(rawFridge);
-        const prevLen = fridge.logs.length;
-        fridge.logs = fridge.logs.filter((l) => l.id !== logId);
-        if (fridge.logs.length === prevLen) {
-          throw createHttpError("找不到这条历史消耗记录", 404);
-        }
-        fridge.updatedAt = new Date().toISOString();
-        return {
-          changes: [
+              path: foundPath,
+              contentUtf8: JSON.stringify(foundYearData, null, 2)
+            },
             {
               path: "data/fridge.json",
               contentUtf8: JSON.stringify(fridge, null, 2)
             }
           ],
-          responseData: { fridge }
+          responseData: { fridge, undoneLog: foundLog }
         };
       });
     },
 
+    async deleteFridgeLog(logId) {
+      await ensureFridgeMigrated();
+      return driver.transact(`🗑️ 删除历史消耗流水：${logId}`, async (tx) => {
+        const yearFiles = await listLedgerYearFiles(tx);
+        for (const filename of yearFiles) {
+          const filePath = `data/fridge-logs/${filename}`;
+          const rawLedger = await tx.readJson(filePath);
+          const logs = Array.isArray(rawLedger?.logs) ? rawLedger.logs : [];
+          const nextLogs = logs.filter((l) => l.id !== logId);
+          if (nextLogs.length !== logs.length) {
+            const nextLedger = {
+              version: 1,
+              year: rawLedger?.year || filename.slice(0, 4),
+              updatedAt: new Date().toISOString(),
+              logs: nextLogs
+            };
+            return {
+              changes: [
+                {
+                  path: filePath,
+                  contentUtf8: JSON.stringify(nextLedger, null, 2)
+                }
+              ],
+              responseData: { deletedId: logId }
+            };
+          }
+        }
+        throw createHttpError("找不到这条历史消耗记录", 404);
+      });
+    },
+
     async seedStarterRecipes() {
+      await ensureFridgeMigrated();
       return driver.transact("🦭 阿咩豹摆上 3 道示例菜、好物与冰箱食材", async (tx) => {
-        const [rawIndex, rawSourcing, rawFridge] = await Promise.all([
+        const [rawIndex, rawSourcing, rawFridge, yearFiles] = await Promise.all([
           tx.readJson("data/index.json"),
           tx.readJson("data/sourcing.json"),
-          tx.readJson("data/fridge.json")
+          tx.readJson("data/fridge.json"),
+          listLedgerYearFiles(tx)
         ]);
         const index = normalizeIndex(rawIndex);
         const sourcing = normalizeSourcing(rawSourcing);
@@ -1461,16 +1810,26 @@ export function createKitchenStore(driver) {
           sourcingAdded = true;
         }
 
+        let hasAnyLogs = false;
+        for (const yf of yearFiles) {
+          const yr = await tx.readJson(`data/fridge-logs/${yf}`);
+          if (Array.isArray(yr?.logs) && yr.logs.length > 0) {
+            hasAnyLogs = true;
+            break;
+          }
+        }
+
         let fridgeAdded = false;
-        if (fridge.items.length === 0 && fridge.logs.length === 0) {
+        if (fridge.items.length === 0 && !hasAnyLogs) {
           const seedFridge = getSeedFridge();
           fridge.items = seedFridge.items;
-          fridge.logs = seedFridge.logs;
           fridge.updatedAt = seedFridge.updatedAt;
           changes.push({
             path: "data/fridge.json",
             contentUtf8: JSON.stringify(fridge, null, 2)
           });
+          const seedLogChanges = await appendLogsByYear(tx, seedFridge.logs, seedFridge.updatedAt);
+          changes.push(...seedLogChanges);
           fridgeAdded = true;
         }
 
@@ -1488,6 +1847,23 @@ export function createKitchenStore(driver) {
 
     async exportBackup({ includeImages = true, offset = null, limit = null } = {}) {
       const bootstrap = await this.getBootstrap();
+      const shouldIncludeFridgeLogs =
+        limit === null ||
+        limit === undefined ||
+        !Number.isFinite(Number(limit)) ||
+        Number(limit) <= 0 ||
+        Math.max(0, Math.floor(Number(offset) || 0)) === 0;
+      const ledgerBundle = shouldIncludeFridgeLogs
+        ? await readAllFridgeLogsAndStats(driver)
+        : null;
+      const fridgeBackup = shouldIncludeFridgeLogs
+        ? {
+            ...bootstrap.fridge,
+            logs: ledgerBundle.allLogs,
+            ...(ledgerBundle.legacyStats ? { archivedStats: ledgerBundle.legacyStats } : {})
+          }
+        : undefined;
+
       const allIds = bootstrap.index.recipes.map((r) => r.id);
       const isPaginated =
         limit !== null && limit !== undefined && Number.isFinite(Number(limit)) && Number(limit) > 0;
@@ -1539,7 +1915,7 @@ export function createKitchenStore(driver) {
                 tags: bootstrap.index.tags,
                 wishlist: bootstrap.wishlist,
                 sourcing: bootstrap.sourcing,
-                fridge: bootstrap.fridge
+                fridge: fridgeBackup
               }
             : {}),
           recipes,
@@ -1554,7 +1930,7 @@ export function createKitchenStore(driver) {
         recipes,
         wishlist: bootstrap.wishlist,
         sourcing: bootstrap.sourcing,
-        fridge: bootstrap.fridge,
+        fridge: fridgeBackup,
         images
       };
     },
@@ -1564,8 +1940,11 @@ export function createKitchenStore(driver) {
         throw createHttpError("备份文件格式无效，缺少菜谱数据", 400);
       }
       const mode = strategy === "replace" ? "replace" : "merge";
+      if (mode === "merge") {
+        await ensureFridgeMigrated();
+      }
 
-      return driver.transact(
+      const result = await driver.transact(
         mode === "replace" ? "📥 全量恢复菜谱备份" : "📥 合并导入菜谱备份",
         async (tx) => {
           const [rawIndex, rawWishlist, rawSourcing, rawFridge] = await Promise.all([
@@ -1812,10 +2191,17 @@ export function createKitchenStore(driver) {
             });
           }
 
-          // Merge / replace fridge
+          // Merge / replace fridge (hot items in fridge.json + cold logs in fridge-logs/{year}.json)
           const hasIncomingFridge = payload.fridge !== undefined && payload.fridge !== null;
           const incomingFridge = hasIncomingFridge ? normalizeFridge(payload.fridge) : null;
+          const incomingLogs = hasIncomingFridge
+            ? normalizeFridgeLogsArray(payload.fridge?.logs, now)
+            : [];
+          const incomingArchivedStats = hasIncomingFridge
+            ? normalizeArchivedStats(payload.fridge?.archivedStats)
+            : null;
           let nextFridge = currentFridge;
+
           if (mode === "replace") {
             nextFridge = incomingFridge || createEmptyFridge();
             nextFridge.updatedAt = now;
@@ -1823,6 +2209,49 @@ export function createKitchenStore(driver) {
               path: "data/fridge.json",
               contentUtf8: JSON.stringify(nextFridge, null, 2)
             });
+
+            const [existingLedgerFiles, existingArcFiles] = await Promise.all([
+              typeof tx.listFiles === "function" ? tx.listFiles("data/fridge-logs") : [],
+              typeof tx.listFiles === "function" ? tx.listFiles("data/fridge-archive") : []
+            ]);
+
+            const writtenLedgerPaths = new Set();
+            const fallbackYear = String(new Date(now).getUTCFullYear());
+            const byYear = new Map();
+            for (const log of incomingLogs) {
+              const year = getLogYear(log, fallbackYear);
+              if (!byYear.has(year)) byYear.set(year, []);
+              byYear.get(year).push(log);
+            }
+            for (const [year, yearLogs] of byYear.entries()) {
+              const p = `data/fridge-logs/${year}.json`;
+              writtenLedgerPaths.add(p);
+              changes.push({
+                path: p,
+                contentUtf8: JSON.stringify(
+                  { version: 1, year, updatedAt: now, logs: yearLogs },
+                  null,
+                  2
+                )
+              });
+            }
+            if (incomingArchivedStats) {
+              const legacyPath = "data/fridge-logs/legacy-stats.json";
+              writtenLedgerPaths.add(legacyPath);
+              changes.push({
+                path: legacyPath,
+                contentUtf8: JSON.stringify(incomingArchivedStats, null, 2)
+              });
+            }
+            for (const f of existingLedgerFiles) {
+              const p = `data/fridge-logs/${f}`;
+              if (!writtenLedgerPaths.has(p)) {
+                changes.push({ path: p, delete: true });
+              }
+            }
+            for (const f of existingArcFiles) {
+              changes.push({ path: `data/fridge-archive/${f}`, delete: true });
+            }
           } else if (hasIncomingFridge) {
             nextFridge = normalizeFridge(currentFridge);
             for (const fItem of incomingFridge.items) {
@@ -1833,24 +2262,25 @@ export function createKitchenStore(driver) {
                 nextFridge.items.push(fItem);
               }
             }
-            const logSeen = new Set(nextFridge.logs.map((l) => l.id));
-            for (const fLog of incomingFridge.logs) {
-              if (!logSeen.has(fLog.id)) {
-                logSeen.add(fLog.id);
-                nextFridge.logs.push(fLog);
-              }
-            }
-            nextFridge.logs.sort((a, b) =>
-              String(b.actedAt || "").localeCompare(String(a.actedAt || ""))
-            );
-            if (!nextFridge.archivedStats && incomingFridge.archivedStats) {
-              nextFridge.archivedStats = incomingFridge.archivedStats;
-            }
             nextFridge.updatedAt = now;
             changes.push({
               path: "data/fridge.json",
               contentUtf8: JSON.stringify(nextFridge, null, 2)
             });
+
+            if (incomingLogs.length > 0) {
+              const logChanges = await appendLogsByYear(tx, incomingLogs, now);
+              changes.push(...logChanges);
+            }
+            if (incomingArchivedStats) {
+              const existingLegacy = await tx.readJson("data/fridge-logs/legacy-stats.json");
+              if (!existingLegacy) {
+                changes.push({
+                  path: "data/fridge-logs/legacy-stats.json",
+                  contentUtf8: JSON.stringify(incomingArchivedStats, null, 2)
+                });
+              }
+            }
           }
 
           return {
@@ -1863,11 +2293,14 @@ export function createKitchenStore(driver) {
               importedRecipes,
               importedSourcing: incomingSourcing ? incomingSourcing.items.length : 0,
               importedFridgeItems: incomingFridge ? incomingFridge.items.length : 0,
+              importedFridgeLogs: incomingLogs.length,
               importedImages: writtenImages.size
             }
           };
         }
       );
+      migrationChecked = true;
+      return result;
     }
   };
 }
