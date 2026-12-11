@@ -1,5 +1,11 @@
 const TOKEN_KEY = "ameibao_session_token_v1";
 const DATA_CACHE_KEY = "ameibao_kitchen_cache_v1";
+let writesInFlight = 0;
+let writeVersion = 0;
+
+export function getWriteVersion() {
+  return writesInFlight ? null : writeVersion;
+}
 
 export function getStoredToken() {
   try {
@@ -58,6 +64,17 @@ export function buildImageUrl(imagePath) {
 }
 
 async function apiRequest(path, options = {}) {
+  if (!options.method || options.method === "GET") return sendRequest(path, options);
+  writesInFlight += 1;
+  writeVersion += 1;
+  try {
+    return await sendRequest(path, options);
+  } finally {
+    writesInFlight -= 1;
+  }
+}
+
+async function sendRequest(path, options) {
   const { method = "GET", body = null } = options;
   const headers = { ...(options.headers || {}) };
   const token = getStoredToken();
@@ -71,10 +88,12 @@ async function apiRequest(path, options = {}) {
   const res = await fetch(path, {
     method,
     headers,
+    keepalive: Boolean(options.keepalive),
     credentials: "same-origin",
     body: body !== null ? JSON.stringify(body) : undefined
   });
 
+  if (res.status === 204) return null;
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     const err = new Error(data?.error || `请求失败 (${res.status})`);
@@ -110,8 +129,8 @@ export const api = {
       clearOfflineData();
     }
   },
-  bootstrap() {
-    return apiRequest("/api/bootstrap");
+  bootstrap(cursor = "") {
+    return apiRequest(cursor ? `/api/bootstrap?since=${encodeURIComponent(cursor)}` : "/api/bootstrap");
   },
   getRecipe(id) {
     return apiRequest(`/api/recipes/${encodeURIComponent(id)}`);
@@ -136,7 +155,7 @@ export const api = {
       body: { tags, renameMap }
     });
   },
-  addWishlist(recipeId, note = "") {
+  addWishlist(recipeId, note) {
     return apiRequest("/api/wishlist/add", {
       method: "POST",
       body: { recipeId, note }
@@ -151,6 +170,7 @@ export const api = {
   checkPantry(payload) {
     return apiRequest("/api/wishlist/check-pantry", {
       method: "POST",
+      keepalive: true,
       body: payload
     });
   },
@@ -166,10 +186,10 @@ export const api = {
       body: payload
     });
   },
-  markCooked(recipeId) {
+  markCooked(recipeId, addedAt) {
     return apiRequest("/api/wishlist/cook", {
       method: "POST",
-      body: { recipeId }
+      body: { recipeId, addedAt }
     });
   },
   createSourcing(payload) {

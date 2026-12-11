@@ -1,19 +1,20 @@
-const SHELL_CACHE = "ameibao-shell-v7";
+const SHELL_CACHE = "ameibao-shell-v10";
 const IMAGE_CACHE = "ameibao-images-v2";
 const MAX_CACHED_IMAGES = 160;
 
 const SHELL_ASSETS = [
-  "/",
   "/index.html",
   "/manifest.json",
   "/favicon.svg",
   "/css/styles.css",
   "/js/ameibao.js",
   "/js/api.js",
+  "/js/menu.js",
   "/js/domain-shared.js",
   "/js/parser.js",
   "/js/cooking-assistant.js",
   "/js/app.js",
+  "/icons/dishes.svg",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
   "/icons/apple-touch-icon.png"
@@ -53,7 +54,7 @@ self.addEventListener("activate", (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((k) => k !== SHELL_CACHE && k !== IMAGE_CACHE)
+            .filter((k) => k.startsWith("ameibao-") && k !== SHELL_CACHE && k !== IMAGE_CACHE)
             .map((k) => caches.delete(k))
         )
       )
@@ -97,23 +98,12 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // App shell: network-first with offline fallback
+  const asset = url.pathname === "/" ? "/index.html" : url.pathname;
+  if (!SHELL_ASSETS.includes(asset)) return;
   event.respondWith(
-    fetch(request)
-      .then((res) => {
-        if (res.ok && res.status === 200) {
-          const copy = res.clone();
-          caches.open(SHELL_CACHE).then((cache) => cache.put(request, copy));
-        }
-        return res;
-      })
-      .catch(async () => {
-        const cached = await caches.match(request);
-        if (cached) return cached;
-        if (request.mode === "navigate") {
-          return caches.match("/index.html");
-        }
-        return new Response("Offline", { status: 503 });
-      })
+    caches.open(SHELL_CACHE).then(async (cache) => {
+      const cached = await cache.match(asset);
+      return cached || fetch(request);
+    })
   );
 });

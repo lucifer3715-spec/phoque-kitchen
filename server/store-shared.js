@@ -932,26 +932,16 @@ export function createKitchenStore(driver) {
   return {
     mode: driver.mode,
 
-    async getBootstrap() {
-      let { rawIndex, rawWishlist, rawSourcing, rawFridge } =
-        await driver.readBootstrapRaw();
-      const needsUpgrade =
-        Boolean(rawFridge) &&
-        (rawFridge.version !== 2 ||
-          Array.isArray(rawFridge.logs) ||
-          rawFridge.archivedStats !== undefined);
-      if (!migrationChecked || needsUpgrade) {
-        await ensureFridgeMigrated(needsUpgrade);
-        if (needsUpgrade) {
-          rawFridge = await driver.readJson("data/fridge.json");
-        }
-      }
-      return {
-        index: normalizeIndex(rawIndex),
-        wishlist: normalizeWishlist(rawWishlist),
-        sourcing: normalizeSourcing(rawSourcing),
-        fridge: normalizeFridge(rawFridge)
+    getVersions: driver.getVersions,
+
+    async getBootstrap(keys = ["index", "wishlist", "sourcing", "fridge"]) {
+      if (keys.includes("fridge")) await ensureFridgeMigrated();
+      const raw = await driver.readBootstrapRaw(keys);
+      const normalize = {
+        index: normalizeIndex, wishlist: normalizeWishlist,
+        sourcing: normalizeSourcing, fridge: normalizeFridge
       };
+      return Object.fromEntries(keys.map((key) => [key, normalize[key](raw[key])]));
     },
 
     async getRecipe(id) {
@@ -982,9 +972,12 @@ export function createKitchenStore(driver) {
           if (isUpdate && !existingRecipe) {
             throw createHttpError("找不到这道菜谱，可能已被删除", 404);
           }
+          if (isUpdate && input.expectedUpdatedAt && input.expectedUpdatedAt !== existingRecipe.updatedAt) {
+            throw createHttpError("这道菜已在另一台设备更新，你的修改还保留在编辑框里。", 409);
+          }
 
           const index = normalizeIndex(rawIndex);
-          const now = new Date().toISOString();
+          const now = new Date(Math.max(Date.now(), (Date.parse(existingRecipe?.updatedAt) || 0) + 1)).toISOString();
           const mainIngredients = normalizeIngredientList(input.mainIngredients);
           const seasonings = normalizeIngredientList(input.seasonings);
           const steps = normalizeSteps(input.steps);
@@ -1161,6 +1154,7 @@ export function createKitchenStore(driver) {
           ).filter((name) => validTagSet.has(name));
           if (JSON.stringify(updated) !== JSON.stringify(summary.tags || [])) {
             summary.tags = updated;
+            summary.updatedAt = now;
             affectedIds.push(summary.id);
           }
         }

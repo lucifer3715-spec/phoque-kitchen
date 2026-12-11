@@ -1,24 +1,24 @@
 :root {
-  --bg-cream: #fbf6ec;
+  --bg-cream: #fcfaf5;
   --bg-cream-deep: #f3e9d6;
-  --card-surface: #fffcf6;
+  --card-surface: #fffefa;
   --card-soft: #faf2e4;
-  --sky-top: #4d82af;
-  --sky-mid: #699ec9;
-  --sky-soft: #eaf4fb;
-  --apron-blue: #5a94c4;
-  --apron-blue-hover: #477fae;
+  --sky-top: #c3e2ef;
+  --sky-mid: #e1f2f5;
+  --sky-soft: #e6f2f7;
+  --apron-blue: #326988;
+  --apron-blue-hover: #285776;
   --warm-apricot: #e69b4a;
   --warm-apricot-soft: #fdf0dd;
   --heart-coral: #e57370;
   --heart-coral-soft: #fdeaea;
   --herb-sage: #5c986c;
   --herb-sage-soft: #eaf5ec;
-  --text-main: #3d2c1e;
-  --text-sub: #7a614d;
-  --text-muted: #a18975;
-  --border-warm: rgba(143, 108, 74, 0.16);
-  --shadow-card: 0 8px 24px rgba(114, 78, 44, 0.08);
+  --text-main: #283948;
+  --text-sub: #4e5b62;
+  --text-muted: #6a7479;
+  --border-warm: rgba(83, 75, 54, 0.14);
+  --shadow-card: 0 4px 14px rgba(64, 57, 41, 0.055);
   --shadow-float: 0 14px 36px rgba(84, 58, 34, 0.16);
   --radius-lg: 22px;
   --radius-md: 16px;
@@ -38,15 +38,32 @@ body {
   min-height: 100%;
   background-color: var(--bg-cream);
   color: var(--text-main);
-  font-family: "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei",
+  font-family: "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", "Noto Sans SC",
     -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
 }
 
 body {
-  background-image: radial-gradient(rgba(191, 159, 122, 0.14) 1px, transparent 1px);
-  background-size: 22px 22px;
+  background-image: radial-gradient(#b8a88526 .8px, transparent .9px);
+  background-size: 16px 16px;
+}
+
+.line-icon {
+  width: 19px;
+  height: 19px;
+  flex-shrink: 0;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vertical-align: -.18em;
+}
+
+button:focus-visible {
+  outline: 3px solid #437da4;
+  outline-offset: 2px;
 }
 
 body.modal-open {
@@ -121,13 +138,13 @@ textarea {
 }
 
 .btn-primary {
-  background: linear-gradient(135deg, #629dcf, #4d84b3);
+  background: var(--apron-blue);
   color: #ffffff;
   box-shadow: 0 6px 16px rgba(77, 132, 179, 0.28);
 }
 
 .btn-primary:hover {
-  background: linear-gradient(135deg, #5691c4, #4177a6);
+  background: var(--apron-blue-hover);
 }
 
 .btn-ice {
@@ -215,8 +232,9 @@ textarea {
   top: 0;
   left: 0;
   right: 0;
-  height: 230px;
-  background: linear-gradient(180deg, var(--sky-top) 0%, var(--sky-mid) 70%, transparent 100%);
+  height: 62%;
+  background: linear-gradient(180deg, var(--sky-top), var(--sky-mid));
+  border-radius: 0 0 50% 50% / 0 0 12% 12%;
   pointer-events: none;
 }
 
@@ -236,8 +254,9 @@ textarea {
 .lock-ameibao-wrap {
   display: flex;
   justify-content: center;
-  margin-top: -10px;
-  margin-bottom: 6px;
+  margin-top: -98px;
+  margin-bottom: 16px;
+  filter: drop-shadow(0 5px 0 #28394816);
 }
 
 .lock-title {
@@ -324,8 +343,11 @@ textarea {
 /* 顶部冰海天窗 + 灵动岛适配 */
 .island-sky-header {
   position: relative;
-  background: linear-gradient(175deg, var(--sky-top) 0%, var(--sky-mid) 78%, #77abd4 100%);
-  color: #ffffff;
+  background:
+    radial-gradient(ellipse 74px 38px at 5% 104%, #ffffff83 99%, transparent 100%),
+    radial-gradient(ellipse 140px 74px at 100% 110%, #ffffff78 99%, transparent 100%),
+    linear-gradient(172deg, var(--sky-top), var(--sky-mid));
+  color: #24475e;
   padding-top: max(10px, env(safe-area-inset-top));
   padding-left: env(safe-area-inset-left);
   padding-right: env(safe-area-inset-right);
@@ -353,22 +375,20 @@ textarea {
 }
 
 .brand-name {
-  font-size: 17px;
+  font-size: clamp(17px, 4vw, 22px);
   font-weight: 800;
-  letter-spacing: 0.3px;
-  text-shadow: 0 1px 4px rgba(32, 62, 92, 0.25);
+  letter-spacing: .04em;
 }
 
-.feed-badge,
+.sync-status,
 .guest-badge {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   font-size: 12px;
   font-weight: 600;
-  background: rgba(255, 255, 255, 0.22);
-  backdrop-filter: blur(8px);
-  padding: 3px 10px;
+  background: #ffffff8a;
+  padding: 4px 9px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.32);
 }
@@ -378,17 +398,21 @@ textarea {
   border-color: rgba(255, 240, 200, 0.55);
 }
 
-.mini-seal-icon {
-  width: 16px;
-  height: 15px;
-  flex-shrink: 0;
+.sync-status::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #42836a;
 }
 
-.nav-icon-svg {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 21px;
+.sync-status.offline {
+  background: #fff1d9;
+  color: #915023;
+}
+
+.sync-status.offline::before {
+  background: #cb7334;
 }
 
 .header-actions {
@@ -402,10 +426,10 @@ textarea {
   align-items: center;
   gap: 6px;
   border: 1.5px solid rgba(255, 255, 255, 0.45);
-  background: rgba(255, 255, 255, 0.2);
-  backdrop-filter: blur(8px);
-  color: #ffffff;
-  padding: 6px 12px;
+  background: #ffffffa1;
+  color: inherit;
+  padding: 8px 12px;
+  white-space: nowrap;
   border-radius: 999px;
   font-size: 13px;
   font-weight: 700;
@@ -413,31 +437,19 @@ textarea {
   transition: all 0.2s ease;
 }
 
-.mode-pill .mode-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #dff0fc;
-}
-
 .mode-pill.chef-active {
-  background: linear-gradient(135deg, #f5b35d, #e58e39);
-  border-color: #ffe2b3;
-  box-shadow: 0 4px 12px rgba(153, 85, 21, 0.3);
-}
-
-.mode-pill.chef-active .mode-dot {
-  background: #ffffff;
-  box-shadow: 0 0 6px #ffffff;
+  color: #fff;
+  background: var(--apron-blue);
+  border-color: var(--apron-blue);
 }
 
 .sky-icon-btn {
-  width: 34px;
-  height: 34px;
+  width: 38px;
+  height: 38px;
   border-radius: 50%;
   border: 1.5px solid rgba(255, 255, 255, 0.4);
-  background: rgba(255, 255, 255, 0.18);
-  color: #ffffff;
+  background: #ffffffa1;
+  color: inherit;
   font-size: 16px;
   cursor: pointer;
   display: inline-flex;
@@ -447,9 +459,9 @@ textarea {
 
 /* 灵动岛下方的阿咩豹小窝 */
 .ameibao-island-nest {
-  margin-top: 6px;
+  margin-top: 3px;
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: center;
   gap: 10px;
 }
@@ -461,7 +473,7 @@ textarea {
   cursor: pointer;
   flex-shrink: 0;
   line-height: 0;
-  margin-bottom: -10px;
+  margin-bottom: -24px;
   transition: transform 0.2s ease;
 }
 
@@ -474,25 +486,28 @@ textarea {
 }
 
 .header-ameibao {
-  width: 96px;
-  height: 71px;
+  display: block;
+  width: 100px;
+  height: 100px;
+  animation: ameibao-bob 4s ease-in-out infinite;
 }
 
 .speech-bubble {
   position: relative;
-  background: rgba(255, 252, 244, 0.96);
+  background: #fffefa;
   color: var(--text-main);
-  padding: 8px 14px;
-  border-radius: 18px 18px 18px 6px;
+  padding: 10px 15px;
+  border-radius: 18px 18px 18px 4px;
   font-size: 13px;
   font-weight: 600;
   line-height: 1.4;
   max-width: 440px;
-  box-shadow: 0 6px 18px rgba(34, 68, 98, 0.18);
-  margin-bottom: 10px;
+  box-shadow: 0 3px 0 #69889d20;
+  overflow-wrap: anywhere;
 }
 
 .sky-wave {
+  position: relative;
   display: block;
   width: 100%;
   height: 22px;
@@ -545,7 +560,7 @@ textarea {
 }
 
 .section-tab-btn.active {
-  background: linear-gradient(135deg, #629dcf, #4d84b3);
+  background: var(--apron-blue);
   color: #ffffff;
   box-shadow: 0 4px 10px rgba(77, 132, 179, 0.26);
 }
@@ -583,6 +598,7 @@ textarea {
 
 .search-input-box {
   flex: 1;
+  min-width: 0;
   position: relative;
   display: flex;
   align-items: center;
@@ -599,9 +615,8 @@ textarea {
 }
 
 .search-icon {
-  font-size: 15px;
-  margin-right: 6px;
-  opacity: 0.7;
+  margin-right: 3px;
+  color: var(--text-muted);
 }
 
 .search-input-box input {
@@ -627,6 +642,43 @@ textarea {
 .random-pick-btn {
   flex-shrink: 0;
   padding: 11px 14px;
+  background: #ffebcd;
+  color: #804824;
+  border-color: #ebc790;
+}
+
+.random-pick-btn:hover {
+  background: #ffdfab;
+}
+
+#more-recipes-btn {
+  margin: 22px auto 0;
+  display: flex;
+}
+
+.stock-guide-note {
+  margin: 12px 0 0;
+  background: #e7f3eb;
+  color: #385f4b;
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.recipe-title-btn {
+  text-align: left;
+  margin: 0;
+  border: none;
+  padding: 0;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.recipe-title-btn:focus-visible {
+  outline-offset: -2px;
 }
 
 /* 标签筛选条 */
@@ -792,28 +844,33 @@ textarea {
 }
 
 .recipe-cover-fallback {
+  --cloth: #d7ebf2;
   width: 100%;
   height: 100%;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 10px;
-  text-align: center;
-  background: linear-gradient(145deg, #e7f3fc 0%, #fdf2df 100%);
+  padding: 12px 0 0;
+  background-color: var(--cloth);
+  background-image: linear-gradient(90deg, #ffffff40 50%, transparent 50%),
+    linear-gradient(#ffffff40 50%, transparent 50%);
+  background-size: 30px 30px;
 }
+
+.recipe-cover-fallback[data-cover="stew"] { --cloth: #f5d5ba; }
+.recipe-cover-fallback[data-cover="rice"] { --cloth: #d6e7c7; }
+.recipe-cover-fallback[data-cover="soup"] { --cloth: #f6e4aa; }
+.recipe-cover-fallback[data-cover="noodles"] { --cloth: #efc7bc; }
+.recipe-cover-fallback[data-cover="greens"] { --cloth: #c3dfda; }
 
 .recipe-cover-fallback svg {
-  width: 58px;
-  height: 58px;
-  opacity: 0.92;
+  width: 78%;
+  height: 84%;
+  filter: drop-shadow(0 3px 0 #fff9ec);
 }
 
-.recipe-cover-fallback-label {
-  font-size: 11px;
-  font-weight: 700;
-  color: #6a8aa7;
-  margin-top: 2px;
+.recipe-grid.list-mode .recipe-cover-fallback {
+  padding-top: 22px;
 }
 
 .card-badge-draft {
@@ -838,7 +895,7 @@ textarea {
   backdrop-filter: blur(6px);
   color: #c85754;
   border-radius: 999px;
-  padding: 5px 10px;
+  padding: 7px 10px;
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
@@ -940,7 +997,14 @@ textarea {
   text-overflow: ellipsis;
 }
 
+.recipe-card-ings.stock-ingredients {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .match-hint-pill {
+  max-width: 100%;
+  overflow-wrap: anywhere;
   align-self: flex-start;
   font-size: 11px;
   font-weight: 700;
@@ -982,6 +1046,47 @@ textarea {
 .sourcing-pane,
 .fridge-pane {
   display: none;
+  min-width: 0;
+}
+
+.catalog-pane {
+  min-width: 0;
+}
+
+.wishlist-pane .panel-title .line-icon {
+  margin-right: 7px;
+  color: #c65750;
+  fill: #ffdbd1;
+}
+
+.shopping-progress {
+  position: sticky;
+  top: max(4px, env(safe-area-inset-top));
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--sky-soft);
+  border-radius: 14px;
+  padding: 7px 10px 7px 14px;
+  margin: 10px 0;
+  color: #285776;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.shopping-progress button.active {
+  background: var(--apron-blue);
+  color: #fff;
+}
+
+.shopping-done {
+  color: #396948;
+  text-align: center;
+}
+
+.pantry-item-text {
+  overflow-wrap: anywhere;
 }
 
 .wishlist-pane.active-mobile-pane,
@@ -1107,6 +1212,16 @@ textarea {
   color: var(--text-muted);
   cursor: pointer;
   text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.inline-wish-note-input {
+  width: 100%;
+  min-width: 0;
+  margin-top: 4px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border-warm);
 }
 
 .wishlist-dish-actions {
@@ -1146,6 +1261,8 @@ textarea {
 }
 
 .pantry-checkbox {
+  padding: 0;
+  cursor: pointer;
   width: 20px;
   height: 20px;
   border-radius: 6px;
@@ -1297,6 +1414,11 @@ textarea {
 .bottom-nav-item.active {
   color: var(--apron-blue);
   background: var(--sky-soft);
+}
+
+.bottom-nav-item .line-icon {
+  width: 22px;
+  height: 22px;
 }
 
 .nav-icon {
@@ -1978,6 +2100,7 @@ textarea {
   font-weight: 800;
   color: var(--text-main);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 4px;
@@ -1990,6 +2113,7 @@ textarea {
 }
 
 .zone-urgent-pill {
+  white-space: nowrap;
   font-size: 10.5px;
   font-weight: 800;
   padding: 1px 6px;
@@ -3119,6 +3243,63 @@ textarea {
 }
 
 /* 平板 & 桌面端自适应 */
+@media (max-width: 420px) {
+  .island-sky-inner, .workspace-grid {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+  .header-top-row, .brand-cluster, .header-actions, .search-toolbar {
+    gap: 6px;
+  }
+  .sync-status {
+    font-size: 11px;
+    padding: 4px 6px;
+  }
+  .mode-pill {
+    padding: 8px;
+    gap: 4px;
+  }
+  .sky-icon-btn {
+    display: none;
+  }
+  .recipe-grid {
+    gap: 10px;
+  }
+  .filter-meta-row, .filter-left-meta, .filter-right-meta {
+    gap: 5px;
+  }
+  .random-pick-btn {
+    padding-inline: 11px;
+  }
+  .search-input-box {
+    padding-inline: 8px;
+  }
+  .recipe-card-body {
+    padding: 10px;
+  }
+  .zone-summary-card {
+    padding: 10px 8px;
+  }
+  .fridge-zone-summary {
+    gap: 6px;
+  }
+  .fridge-subtabs .mini-pill-btn {
+    padding: 6px 8px;
+  }
+  .recipe-cover-fallback {
+    padding-top: 21px;
+    background-size: 24px 24px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+}
+
 @media (min-width: 720px) {
   .modal-backdrop {
     align-items: center;
@@ -3149,6 +3330,27 @@ textarea {
 }
 
 @media (min-width: 1020px) {
+  .island-sky-inner {
+    padding-top: 12px;
+    padding-bottom: 16px;
+  }
+  .ameibao-island-nest {
+    margin: -32px auto 0;
+    width: fit-content;
+    max-width: 52%;
+  }
+  .ameibao-peek-trigger {
+    margin-bottom: -33px;
+  }
+  .header-ameibao {
+    width: 128px;
+    height: 128px;
+  }
+  .speech-bubble {
+    font-size: 15px;
+    padding: 13px 19px;
+    max-width: 340px;
+  }
   .desktop-section-tabs-wrap {
     display: flex;
     justify-content: flex-start;

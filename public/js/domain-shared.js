@@ -254,12 +254,12 @@ export function computeFreshnessStatus(item, nowMs = Date.now()) {
         );
 
   if (daysStored >= limit) {
-    return { level: "urgent", daysStored, limit, label: "🚨 优先消灭" };
+    return { level: "urgent", daysStored, limit, label: "待检查" };
   }
   if (daysStored >= Math.max(2, Math.ceil(limit * 0.7))) {
-    return { level: "warn", daysStored, limit, label: "⚠️ 尽快吃" };
+    return { level: "warn", daysStored, limit, label: "快到提醒日" };
   }
-  return { level: "fresh", daysStored, limit, label: "✨ 新鲜" };
+  return { level: "fresh", daysStored, limit, label: "未到提醒日" };
 }
 
 export function extractIngredientTokens(name) {
@@ -540,7 +540,7 @@ export function computeFridgeStats(
     ameibaoAdvice =
       "这段时间还没有记录吃掉的食材哦，出库点一下「😋 吃完」，阿咩豹就帮你记起饮食账本啦～";
   } else if (discardCount > 0 && saveRate < 80) {
-    ameibaoAdvice = `近${windowLabel}有 ${discardCount} 样食材没来得及吃完，记得常看看「🚨 优先消灭」区呀～`;
+    ameibaoAdvice = `近${windowLabel}有 ${discardCount} 样食材没来得及吃完，买菜前可以看看「待检查」。`;
   } else if (seafoodCount === 0 && eatCount >= 5) {
     ameibaoAdvice =
       "最近吃得很丰富，不过还没看到水产海鲜上桌，周末可以安排一顿鱼虾换换口味 🐟";

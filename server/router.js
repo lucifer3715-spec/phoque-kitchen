@@ -13,6 +13,7 @@ import {
 import {
   createEmptyFridge,
   createEmptyWishlist,
+  createHttpError,
   isValidEntityId,
   isValidImagePath
 } from "./store-shared.js";
@@ -169,7 +170,7 @@ export async function handleApiRequest(context, injectedStore = null) {
     }
 
     if (!auth.valid) {
-      return jsonResponse({ ok: false, error: "需要输入家庭密码解锁才能看菜谱哦" }, 401);
+      return jsonResponse({ ok: false, error: "需要输入家庭密码解锁才能看菜谱哦", ...configStatus }, 401);
     }
 
     if (!configStatus.configured) {
@@ -185,24 +186,35 @@ export async function handleApiRequest(context, injectedStore = null) {
     const store = resolveStore(env, injectedStore);
 
     if (method === "GET" && pathname === "/api/bootstrap") {
-      const data = await store.getBootstrap();
-      if (auth.role === "guest") {
-        return jsonResponse({
-          ok: true,
-          mode: store.mode,
-          role: "guest",
-          guestEnabled: configStatus.guestEnabled,
-          index: data.index,
-          wishlist: createEmptyWishlist(),
-          sourcing: data.sourcing,
-          fridge: createEmptyFridge()
-        });
+      const guest = auth.role === "guest";
+      const keys = guest ? ["index", "sourcing"] : ["index", "sourcing", "wishlist", "fridge"];
+      const versions = store.getVersions();
+      const cursor = [auth.role, ...keys.map((key) => versions[key])].join(".");
+      const [role, ...previous] = (url.searchParams.get("since") || "").split(".");
+      const incremental = role === auth.role && previous.length === keys.length;
+      const changed = incremental ? keys.filter((key, position) => previous[position] !== versions[key]) : keys;
+      if (!changed.length) {
+        return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+      }
+      const data = await store.getBootstrap(changed);
+      if (!incremental && guest) {
+        data.wishlist = createEmptyWishlist();
+        data.fridge = createEmptyFridge();
+      }
+      if (!incremental && !guest) {
+        const ids = data.wishlist.items.map((item) => item.recipeId).filter(isValidEntityId);
+        data.wishlistRecipes = [];
+        for (let offset = 0; offset < ids.length; offset += 8) {
+          const recipes = await Promise.all(ids.slice(offset, offset + 8).map((id) => store.getRecipe(id)));
+          data.wishlistRecipes.push(...recipes.filter(Boolean));
+        }
       }
       return jsonResponse({
         ok: true,
         mode: store.mode,
-        role: "family",
+        role: auth.role,
         guestEnabled: configStatus.guestEnabled,
+        cursor,
         ...data
       });
     }
@@ -318,7 +330,7 @@ export async function handleApiRequest(context, injectedStore = null) {
         }
         const existing = wishlist.items.find((i) => i.recipeId === recipeId);
         if (existing) {
-          existing.note = note;
+          if (body.note !== undefined) existing.note = note;
           existing.title = summary.title;
           existing.imagePath = summary.imagePath;
         } else {
@@ -397,7 +409,7 @@ export async function handleApiRequest(context, injectedStore = null) {
           });
         } else if (action === "toggle") {
           const item = wishlist.customItems.find((i) => i.id === body?.id);
-          if (item) item.checked = !item.checked;
+          if (item) item.checked = typeof body.checked === "boolean" ? body.checked : !item.checked;
         } else if (action === "remove") {
           wishlist.customItems = wishlist.customItems.filter((i) => i.id !== body?.id);
         } else if (action === "removeMany" && Array.isArray(body?.ids)) {
@@ -419,7 +431,11 @@ export async function handleApiRequest(context, injectedStore = null) {
       const res = await store.mutateWishlist(({ index, wishlist, now }) => {
         const item = wishlist.items.find((i) => i.recipeId === recipeId);
         const summary = index.recipes.find((r) => r.id === recipeId);
-        const title = item?.title || summary?.title || "美味菜肴";
+        if (!summary) throw createHttpError("菜谱已删除，请刷新清单", 404);
+        if (body.addedAt && item?.addedAt !== body.addedAt) {
+          throw createHttpError("这道菜已做好或移出清单，无需重复打卡", 409);
+        }
+        const title = item?.title || summary.title;
         wishlist.items = wishlist.items.filter((i) => i.recipeId !== recipeId);
         wishlist.feedCount = (wishlist.feedCount || 0) + 1;
         wishlist.history = [

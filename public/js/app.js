@@ -1,12 +1,16 @@
 import {
   api,
   buildImageUrl,
+  clearOfflineData,
   compressImageFile,
   formatBytes,
+  getStoredToken,
+  getWriteVersion,
   loadOfflineSnapshot,
   saveOfflineSnapshot
 } from "./api.js";
 import { getAmeibaoSvg, nextAmeibaoQuote, renderAmeibao } from "./ameibao.js";
+import { buildStockGuide, compareStockMatches, recipeCover, shoppingProgress, stockHint } from "./menu.js";
 import {
   FOOD_GROUPS,
   canonicalizeIngredientName,
@@ -38,7 +42,8 @@ import {
 
 const CHEF_PREF_STORAGE = "ameibao_chef_pref_v1";
 const FRIDGE_VIEW_PREF_STORAGE = "ameibao_fridge_view_pref_v1";
-const SILENT_SYNC_INTERVAL_MS = 30 * 1000;
+const SILENT_SYNC_INTERVAL_MS = 5000;
+const RECIPE_PAGE_SIZE = 24;
 const LEDGER_PAGE_SIZE = 10;
 const PRESET_SOURCING_TAGS = [
   "凑单顺手买",
@@ -91,6 +96,7 @@ const state = {
   specialFilter: "all",
   tagsWrapped: false,
   pantryGroupMode: "type",
+  pendingOnly: false,
   sourcingSearch: "",
   sourcingFilter: "all",
   sourcingViewMode: "card",
@@ -114,6 +120,7 @@ const state = {
   detailScale: 1,
   currentDetailId: null,
   lastSyncAt: 0,
+  syncCursor: "",
   pendingBackupImport: null,
   pantryToFridgeCandidates: [],
   dirtyViews: new Set(["recipes", "wishlist", "sourcing", "fridge"]),
@@ -163,8 +170,17 @@ let sourcingSearchDebounceTimer = null;
 let fridgeSearchDebounceTimer = null;
 let fridgeLedgerSearchDebounceTimer = null;
 let pendingPantryUpdates = {};
+let pantryBeforeBatch = {};
 let pantryFlushTimer = null;
-let pantryFlushing = false;
+let pantryFlushPromise = null;
+let syncPending = false;
+let syncGeneration = 0;
+const recipeRequests = new Map();
+const cookingIds = new Set();
+const tabScroll = new Map();
+let stockGuideCache = null;
+let recipeLimit = RECIPE_PAGE_SIZE;
+let previousFilter = "";
 let pendingFridgeConsumes = [];
 let fridgeConsumeFlushTimer = null;
 let activeFridgeFlushPromise = null;
@@ -301,15 +317,15 @@ function updateDefaultSpeech() {
     (item) => computeFreshnessStatus(item).level === "urgent"
   ).length;
   if (wishCount > 0) {
-    setSpeechBubble(`想吃清单里有 ${wishCount} 道菜等着主厨备料呢～`);
+    setSpeechBubble(`点了 ${wishCount} 道菜，记得一起买菜呀！`);
   } else if (urgentCount > 0) {
-    setSpeechBubble(`冰箱里有 ${urgentCount} 样食材放得有点久啦，快去翻牌消灭它们吧～🧊`);
+    setSpeechBubble(`冰箱里有 ${urgentCount} 样放久了，记得检查。`);
   } else if (total === 0) {
-    setSpeechBubble("小厨房刚刚开张，快来记下第一道拿手菜吧！");
+    setSpeechBubble("今天，你们想吃点什么？");
   } else if (drafts > 0 && state.chefMode) {
     setSpeechBubble(`阿咩豹守着 ${total} 道菜啦，还有 ${drafts} 道待补全哦～`);
   } else {
-    setSpeechBubble(`阿咩豹正守着你们的 ${total} 道私房菜呢～`);
+    setSpeechBubble("今天，你们想吃点什么？");
   }
 }
 
@@ -400,13 +416,21 @@ function registerServiceWorker() {
 }
 
 function renderLockScreen() {
+  syncGeneration += 1;
+  tabScroll.clear();
+  state.editingNoteRecipeId = null;
+  state.pendingOnly = false;
+  state.syncCursor = "";
+  state.recipeCache.clear();
+  recipeRequests.clear();
+  for (const id of MODAL_STACK_ORDER) closeModal(id);
   wakeLockCtrl.release();
   cookingTimers.clearAll();
-  const headerSeal = document.getElementById("header-ameibao");
-  if (headerSeal) headerSeal.innerHTML = "";
   document.getElementById("lock-screen").classList.remove("hidden");
   document.getElementById("app-shell").classList.add("hidden");
-  renderAmeibao(document.getElementById("lock-ameibao"), { mood: "stand", size: 132 });
+  document.getElementById("lock-ameibao").innerHTML = '<img src="/favicon.svg#seal" width="152" height="152" alt="阿咩豹" />';
+  document.getElementById("lock-hint").classList.toggle("hidden", !state.guestEnabled);
+  document.getElementById("passcode-input").placeholder = state.guestEnabled ? "家庭密码或访客密码" : "家庭密码";
 
   const envWarning = document.getElementById("env-warning");
   if (!state.configured) {
@@ -427,7 +451,6 @@ function renderAppShell() {
   if (lockSeal) lockSeal.innerHTML = "";
   document.getElementById("lock-screen").classList.add("hidden");
   document.getElementById("app-shell").classList.remove("hidden");
-  renderAmeibao(document.getElementById("header-ameibao"), { mood: "peek", size: 96 });
   applyRoleUi();
   applyChefModeUi();
   renderAll();
@@ -500,7 +523,7 @@ function applyChefModeUi() {
   if (btn && label) {
     btn.classList.toggle("chef-active", activeChef);
     btn.setAttribute("aria-pressed", activeChef ? "true" : "false");
-    label.textContent = activeChef ? "主厨模式" : "逛菜单";
+    label.textContent = activeChef ? "退出编辑" : "主厨模式";
   }
 
   document.querySelectorAll(".chef-only").forEach((el) => {
@@ -532,10 +555,22 @@ function queryMatchesIngredientText(text, q, qCanon) {
   return false;
 }
 
+function getStockGuide() {
+  const recipes = state.index.recipes;
+  const stock = state.role === "family" ? state.fridge.items : null;
+  const minute = Math.floor(Date.now() / 60000);
+  if (stockGuideCache?.recipes !== recipes || stockGuideCache.stock !== stock || stockGuideCache.minute !== minute) {
+    const guide = buildStockGuide(stock?.length ? recipes : [], stock);
+    stockGuideCache = { recipes, stock, minute, ...guide };
+  }
+  return stockGuideCache;
+}
+
 function getFilteredRecipes() {
   const q = state.search.trim().toLowerCase();
   const qCanon = q ? canonicalizeIngredientName(q) : "";
   const selected = Array.from(state.selectedTags);
+  const guide = getStockGuide();
 
   let list = state.index.recipes.filter((rec) => {
     if (state.specialFilter === "draft" && rec.status !== "draft") {
@@ -543,9 +578,7 @@ function getFilteredRecipes() {
     }
     if (state.specialFilter === "fridge") {
       if (state.role !== "family") return false;
-      if (findFridgeMatchesForRecipe(rec, state.fridge?.items || []).length === 0) {
-        return false;
-      }
+      if (!guide.dishes.has(rec.id)) return false;
     }
     if (selected.length > 0) {
       const recTags = new Set(rec.tags || []);
@@ -570,7 +603,9 @@ function getFilteredRecipes() {
     return true;
   });
 
-  if (state.specialFilter === "popular") {
+  if (state.specialFilter === "fridge") {
+    list.sort((left, right) => compareStockMatches(guide.dishes.get(left.id), guide.dishes.get(right.id)));
+  } else if (state.specialFilter === "popular") {
     list = [...list].sort((a, b) => (b.cookCount || 0) - (a.cookCount || 0));
   } else if (state.specialFilter === "stale") {
     list = [...list].sort((a, b) => {
@@ -626,27 +661,25 @@ function renderFilterChips() {
     );
   }
 
-  if (state.role === "family" && (state.fridge?.items || []).length > 0) {
-    const fridgeRecipeCount = recipes.filter(
-      (r) => findFridgeMatchesForRecipe(r, state.fridge.items).length > 0
-    ).length;
+  if (state.role === "family" && (state.fridge.items.length || state.specialFilter === "fridge")) {
+    const fridgeRecipeCount = getStockGuide().count;
     chips.push(
       `<button type="button" class="tag-chip ${
         state.specialFilter === "fridge" ? "active" : ""
-      }" data-special-filter="fridge">🧊 冰箱有主料 <span class="tag-chip-count">${fridgeRecipeCount}</span></button>`
+      }" data-special-filter="fridge">按冰箱选菜 <span class="tag-chip-count">${fridgeRecipeCount}</span></button>`
     );
   }
 
   chips.push(
     `<button type="button" class="tag-chip ${
       state.specialFilter === "popular" ? "active" : ""
-    }" data-special-filter="popular">🔥 常做排行</button>`
+    }" data-special-filter="popular">经常做</button>`
   );
 
   chips.push(
     `<button type="button" class="tag-chip ${
       state.specialFilter === "stale" ? "active" : ""
-    }" data-special-filter="stale">🕰️ 好久没吃</button>`
+    }" data-special-filter="stale">好久没吃</button>`
   );
 
   for (const tag of state.index.tags || []) {
@@ -675,11 +708,23 @@ function renderFilterChips() {
   document.getElementById("clear-filters-btn").classList.toggle("hidden", !hasFilters);
 }
 
-function renderRecipeGrid() {
+function renderRecipeGrid(append = false) {
   const container = document.getElementById("recipe-list-container");
   container.classList.toggle("list-mode", state.viewMode === "list");
+  const filter = JSON.stringify([state.search, state.specialFilter, state.tagLogic, ...state.selectedTags]);
+  if (filter !== previousFilter) recipeLimit = RECIPE_PAGE_SIZE;
+  previousFilter = filter;
+  const start = append ? container.childElementCount : 0;
+  if (append) recipeLimit += RECIPE_PAGE_SIZE;
   const filtered = getFilteredRecipes();
-  document.getElementById("recipe-count-label").textContent = `显示 ${filtered.length} / ${state.index.recipes.length} 道菜`;
+  const guide = getStockGuide();
+  const byStock = state.specialFilter === "fridge";
+  document.getElementById("stock-guide-note").classList.toggle("hidden", !byStock);
+  const more = document.getElementById("more-recipes-btn");
+  more.classList.toggle("hidden", filtered.length <= recipeLimit);
+  more.textContent = `再看 ${Math.min(RECIPE_PAGE_SIZE, Math.max(0, filtered.length - recipeLimit))} 道菜`;
+  document.getElementById("recipe-count-label").textContent = filtered.length === state.index.recipes.length
+    ? `共 ${filtered.length} 道菜` : `找到 ${filtered.length} 道菜`;
 
   if (state.index.recipes.length === 0) {
     const emptyActions =
@@ -725,17 +770,17 @@ function renderRecipeGrid() {
   const isFamily = state.role === "family";
   const canEdit = isFamily && state.chefMode;
 
-  container.innerHTML = filtered
+  const markup = filtered.slice(start, recipeLimit)
     .map((rec) => {
       const inWish = wishlistSet.has(rec.id);
+      const cover = rec.imagePath ? null : recipeCover(rec);
       const imgHtml = rec.imagePath
         ? `<img src="${escapeHtml(buildImageUrl(rec.imagePath))}" alt="${escapeHtml(
             rec.title
-          )}" loading="lazy" />`
-        : `<div class="recipe-cover-fallback">${getAmeibaoSvg({
-            mood: "stand",
-            size: 64
-          })}<span class="recipe-cover-fallback-label">待拍成品照</span></div>`;
+          )}" loading="lazy" decoding="async" />`
+        : `<div class="recipe-cover-fallback" data-cover="${cover}" aria-hidden="true">
+             <svg viewBox="0 0 160 112"><use href="/icons/dishes.svg#${cover}"/></svg>
+           </div>`;
 
       const tagHtml = (rec.tags || [])
         .slice(0, 3)
@@ -753,21 +798,14 @@ function renderRecipeGrid() {
 
       const ingPreview = (rec.mainIngredients || []).slice(0, 4).join(" · ");
       const matchHint = findQueryIngredientMatch(rec, state.search);
-      const fridgeMatches = isFamily
-        ? findFridgeMatchesForRecipe(rec, state.fridge?.items || [])
-        : [];
+      const match = guide.dishes.get(rec.id);
       let fridgeHintHtml = "";
-      if (fridgeMatches.length > 0) {
-        const topFridge = fridgeMatches[0];
-        const st = computeFreshnessStatus(topFridge);
-        fridgeHintHtml =
-          st.level === "urgent"
-            ? `<span class="match-hint-pill fridge-urgent">🚨 可救冰箱：${escapeHtml(
-                topFridge.name
-              )}</span>`
-            : `<span class="match-hint-pill fridge-ok">🧊 冰箱有：${escapeHtml(
-                topFridge.name
-              )}</span>`;
+      if (match) {
+        const hint = byStock || !match.missing.length ? stockHint(match) : `冰箱有 ${match.first.name}`;
+        fridgeHintHtml = `<span class="match-hint-pill fridge-ok">${escapeHtml(hint)}</span>`;
+        if (match.urgent) {
+          fridgeHintHtml += `<span class="match-hint-pill fridge-urgent">先检查 ${escapeHtml(match.urgent.name)}</span>`;
+        }
       }
 
       return `
@@ -781,6 +819,7 @@ function renderRecipeGrid() {
                     type="button"
                     class="card-wish-btn ${inWish ? "in-wishlist" : ""}"
                     data-toggle-wish="${escapeHtml(rec.id)}"
+                    aria-pressed="${inWish}"
                     aria-label="${inWish ? "已在想吃清单" : "加入想吃清单"}"
                   >
                     ${inWish ? "♥ 想吃" : "♡ 想吃"}
@@ -796,12 +835,14 @@ function renderRecipeGrid() {
             }
           </div>
           <div class="recipe-card-body">
-            <h3 class="recipe-card-title">${escapeHtml(rec.title)}</h3>
+            <h3 class="recipe-card-title"><button type="button" class="recipe-title-btn">${escapeHtml(rec.title)}</button></h3>
             <div class="recipe-card-tags">${tagHtml}${extraTags}</div>
             ${matchHint ? `<span class="match-hint-pill">${escapeHtml(matchHint)}</span>` : ""}
             ${fridgeHintHtml}
-            <p class="recipe-card-ings">${
-              ingPreview
+            <p class="recipe-card-ings${byStock ? " stock-ingredients" : ""}">${
+              byStock && match?.missing.length > 1
+                ? escapeHtml(match.missing.join("、"))
+                : ingPreview
                 ? escapeHtml(ingPreview)
                 : isFamily
                   ? "点击查看或补全材料"
@@ -812,6 +853,22 @@ function renderRecipeGrid() {
       `;
     })
     .join("");
+  if (append) container.insertAdjacentHTML("beforeend", markup);
+  else container.innerHTML = markup;
+}
+
+function loadRecipe(recipeId) {
+  if (state.recipeCache.has(recipeId)) return Promise.resolve(state.recipeCache.get(recipeId));
+  if (recipeRequests.has(recipeId)) return recipeRequests.get(recipeId);
+  const request = api.getRecipe(recipeId).then(({ recipe }) => {
+    if (recipeRequests.get(recipeId) !== request) return state.recipeCache.get(recipeId);
+    state.recipeCache.set(recipeId, recipe);
+    return recipe;
+  }).finally(() => {
+    if (recipeRequests.get(recipeId) === request) recipeRequests.delete(recipeId);
+  });
+  recipeRequests.set(recipeId, request);
+  return request;
 }
 
 async function ensureWishlistRecipesLoaded() {
@@ -822,61 +879,55 @@ async function ensureWishlistRecipesLoaded() {
     .filter((id) => !state.recipeCache.has(id));
   if (missing.length === 0) return;
 
-  await Promise.all(
-    missing.map(async (id) => {
-      try {
-        const res = await api.getRecipe(id);
-        if (res?.recipe) state.recipeCache.set(id, res.recipe);
-      } catch {
-        // ignore missing deleted recipe
-      }
-    })
-  );
-  renderWishlistPane();
+  await Promise.allSettled(missing.map(loadRecipe));
+  if (!state.authenticated || state.role !== "family") return;
+  persistLocalSnapshot();
+  state.dirtyViews.add("wishlist");
+  flushDirtyVisibleViews();
 }
 
 async function flushPendingPantryUpdates() {
   clearTimeout(pantryFlushTimer);
   pantryFlushTimer = null;
-  if (pantryFlushing) return;
-  const entries = Object.entries(pendingPantryUpdates);
-  if (entries.length === 0) return;
-
-  const batch = { ...pendingPantryUpdates };
-  pendingPantryUpdates = {};
-  pantryFlushing = true;
-  try {
-    const res = await api.checkPantry({ updates: batch });
-    if (res?.wishlist) {
-      state.wishlist = res.wishlist;
-      if (!state.wishlist.checkedIngredients) {
-        state.wishlist.checkedIngredients = {};
+  if (pantryFlushPromise) return pantryFlushPromise;
+  if (!Object.keys(pendingPantryUpdates).length) return;
+  pantryFlushPromise = (async () => {
+    while (Object.keys(pendingPantryUpdates).length) {
+      const batch = pendingPantryUpdates;
+      const original = pantryBeforeBatch;
+      pendingPantryUpdates = {};
+      pantryBeforeBatch = {};
+      try {
+        const res = await api.checkPantry({ updates: batch });
+        state.wishlist = res.wishlist;
+      } catch {
+        for (const [key, checked] of Object.entries(original)) {
+          if (checked) state.wishlist.checkedIngredients[key] = true;
+          else delete state.wishlist.checkedIngredients[key];
+        }
+        state.syncCursor = "";
+        showToast("勾选未同步，已恢复原状态，请联网后重试");
       }
-      for (const [k, v] of Object.entries(pendingPantryUpdates)) {
-        if (v) state.wishlist.checkedIngredients[k] = true;
-        else delete state.wishlist.checkedIngredients[k];
+      for (const [key, checked] of Object.entries(pendingPantryUpdates)) {
+        pantryBeforeBatch[key] = Boolean(state.wishlist.checkedIngredients[key]);
+        if (checked) state.wishlist.checkedIngredients[key] = true;
+        else delete state.wishlist.checkedIngredients[key];
       }
-      persistLocalSnapshot();
+      if (!Object.keys(pendingPantryUpdates).length) persistLocalSnapshot();
       renderWishlistPane();
     }
-  } catch (err) {
-    showToast(err.message);
-  } finally {
-    pantryFlushing = false;
-    if (Object.keys(pendingPantryUpdates).length > 0) {
-      pantryFlushTimer = setTimeout(flushPendingPantryUpdates, 80);
-    }
-  }
+  })().finally(() => { pantryFlushPromise = null; });
+  return pantryFlushPromise;
 }
 
 function queuePantryUpdate(key, checked) {
   if (!state.wishlist.checkedIngredients) {
     state.wishlist.checkedIngredients = {};
   }
+  pantryBeforeBatch[key] ??= Boolean(state.wishlist.checkedIngredients[key]);
   if (checked) state.wishlist.checkedIngredients[key] = true;
   else delete state.wishlist.checkedIngredients[key];
   pendingPantryUpdates[key] = Boolean(checked);
-  persistLocalSnapshot();
   renderWishlistPane();
 
   clearTimeout(pantryFlushTimer);
@@ -912,10 +963,14 @@ function renderWishlistPane() {
   }
 
   const dishesEl = document.getElementById("wishlist-dishes");
+  const draft = dishesEl.querySelector("[data-note-input]");
+  if (state.editingNoteRecipeId && !items.some((item) => item.recipeId === state.editingNoteRecipeId)) {
+    state.editingNoteRecipeId = null;
+  }
   if (items.length === 0) {
     dishesEl.innerHTML = `
       <div class="muted-text" style="padding: 12px 4px; text-align: center;">
-        还没有点菜哦～点一下菜单卡片右上角的 <strong>♡ 想吃</strong>，阿咩豹就会帮你记在这里并汇总买菜清单！
+        在菜单点 <strong>♡ 想吃</strong>，两个人都能看到。
       </div>
     `;
   } else {
@@ -926,18 +981,20 @@ function renderWishlistPane() {
           ? `<img src="${escapeHtml(buildImageUrl(item.imagePath))}" alt="${escapeHtml(
               item.title
             )}" />`
-          : getAmeibaoSvg({ mood: "stand", size: 42 });
+          : '<img src="/favicon.svg" width="42" height="42" alt="" />';
 
         const isEditingNote = state.editingNoteRecipeId === item.recipeId;
+        const note = draft?.dataset.noteInput === item.recipeId ? draft.value : item.note;
         const notePart = isEditingNote
           ? `
-            <div style="display:flex;gap:4px;margin-top:4px;">
-              <input type="text" class="inline-wish-note-input" data-note-input="${escapeHtml(
-                item.recipeId
-              )}" value="${escapeHtml(item.note || "")}" placeholder="写备注，如周末做/少辣" style="flex:1;min-width:0;padding:4px 8px;border-radius:8px;border:1px solid var(--border-warm);font-size:13px;" />
+            <input type="text" class="inline-wish-note-input" maxlength="80" data-note-input="${escapeHtml(
+              item.recipeId
+            )}" value="${escapeHtml(note || "")}" placeholder="例如少辣" aria-label="点菜备注" />
+            <div class="quick-wish-notes">
               <button type="button" class="mini-pill-btn active" data-save-note="${escapeHtml(
                 item.recipeId
-              )}">存</button>
+              )}">保存</button>
+              <button type="button" class="mini-link-btn" data-cancel-note>取消</button>
             </div>
             <div class="quick-wish-notes">
               ${quickWishNotes
@@ -954,7 +1011,7 @@ function renderWishlistPane() {
             <button type="button" class="wishlist-dish-note-btn" data-edit-note="${escapeHtml(
               item.recipeId
             )}">
-              ${item.note ? `💬 ${escapeHtml(item.note)}` : "+ 加一句备注（如：周末吃/少辣）"}
+              ${item.note ? `💬 ${escapeHtml(item.note)}` : "+ 加备注"}
             </button>
           `;
 
@@ -983,17 +1040,22 @@ function renderWishlistPane() {
       .join("");
   }
 
-  const merged = mergePantryIngredients(items, state.recipeCache);
+  const ingredients = mergePantryIngredients(items, state.recipeCache);
+  const merged = shoppingProgress(ingredients, state.wishlist, state.pendingOnly);
   const checkedMap = state.wishlist.checkedIngredients || {};
   const pantryEl = document.getElementById("pantry-merged-list");
   const hasCheckedCustom = customItems.some((c) => c.checked);
   const hasAnyChecked = Object.keys(checkedMap).length > 0 || hasCheckedCustom;
-  const hasCheckedMain = merged.mainGroups.some((g) => Boolean(checkedMap[g.key]));
+  const hasCheckedMain = ingredients.mainGroups.some((g) => Boolean(checkedMap[g.key]));
   const hasCheckedFridgeable = hasCheckedMain || hasCheckedCustom;
-  const hasAnyPantry =
-    merged.mainGroups.length > 0 ||
-    merged.seasoningGroups.length > 0 ||
-    customItems.length > 0;
+  const hasAnyPantry = merged.total > 0;
+  const incomplete = ingredients.missingRecipeIds.length > 0;
+  document.getElementById("shopping-progress").classList.toggle("hidden", !hasAnyPantry);
+  document.getElementById("shopping-count").textContent = `待买 ${merged.pending} / ${merged.total} 样`;
+  const pendingButton = document.getElementById("pending-only-btn");
+  pendingButton.classList.toggle("active", state.pendingOnly);
+  pendingButton.setAttribute("aria-pressed", String(state.pendingOnly));
+  document.getElementById("pantry-incomplete").classList.toggle("hidden", !incomplete);
 
   document
     .getElementById("clear-checked-pantry-btn")
@@ -1003,22 +1065,23 @@ function renderWishlistPane() {
     ?.classList.toggle("hidden", !hasCheckedFridgeable);
   document
     .getElementById("copy-pantry-list-btn")
-    ?.classList.toggle("hidden", !hasAnyPantry);
+    ?.classList.toggle("hidden", !merged.pending || incomplete);
   const modeBtn = document.getElementById("pantry-group-mode-btn");
   if (modeBtn) {
     const hasRecipes =
-      merged.mainGroups.length > 0 || merged.seasoningGroups.length > 0;
+      ingredients.mainGroups.length > 0 || ingredients.seasoningGroups.length > 0;
     modeBtn.classList.toggle("hidden", !hasRecipes);
     modeBtn.classList.toggle("active", state.pantryGroupMode === "channel");
     modeBtn.textContent =
-      state.pantryGroupMode === "channel" ? "🧺 按主辅料" : "📍 按渠道看";
+      state.pantryGroupMode === "channel" ? "按主辅料" : "按渠道";
   }
 
   if (!hasAnyPantry) {
-    pantryEl.innerHTML =
-      items.length > 0 && merged.missingRecipeIds.length > 0
-        ? '<p class="muted-text">阿咩豹正在把材料抄到小本本上…</p>'
-        : '<p class="muted-text">点好菜后，主料和调料会自动汇总到这里方便去超市核对。</p>';
+    pantryEl.innerHTML = incomplete ? "" : '<p class="muted-text">点菜后，食材和用量会自动合并到这里。</p>';
+    return;
+  }
+  if (state.pendingOnly && !merged.pending) {
+    pantryEl.innerHTML = incomplete ? "" : '<p class="shopping-done">都备齐了，回家开饭！</p>';
     return;
   }
 
@@ -1062,7 +1125,7 @@ function renderWishlistPane() {
           <div class="pantry-item-row ${checked ? "checked" : ""}" data-toggle-pantry="${escapeHtml(
             g.key
           )}">
-            <span class="pantry-checkbox">${checked ? "✓" : ""}</span>
+            <button type="button" aria-pressed="${checked}" aria-label="${escapeHtml(g.name)}已备好" class="pantry-checkbox">${checked ? "✓" : ""}</button>
             <div class="pantry-item-text">
               <div class="pantry-item-top">
                 <span class="pantry-item-name">${escapeHtml(g.name)}</span>
@@ -1101,10 +1164,10 @@ function renderWishlistPane() {
   };
 
   const customHtml =
-    customItems.length > 0
+    merged.custom.length > 0
       ? `
         <div class="pantry-group-title">📝 临时顺便买</div>
-        ${customItems
+        ${merged.custom
           .map((c) => {
             const parsedCustom = parseCustomItemForFridge(c.text, sourcingItems);
             const customFridgeMatches = parsedCustom.name
@@ -1120,7 +1183,7 @@ function renderWishlistPane() {
               <div class="pantry-item-row ${c.checked ? "checked" : ""}" data-toggle-custom="${escapeHtml(
                 c.id
               )}">
-                <span class="pantry-checkbox">${c.checked ? "✓" : ""}</span>
+                <button type="button" aria-pressed="${Boolean(c.checked)}" aria-label="${escapeHtml(c.text)}已备好" class="pantry-checkbox">${c.checked ? "✓" : ""}</button>
                 <div class="pantry-item-text">
                   <div class="pantry-item-top">
                     <span class="pantry-item-name">${escapeHtml(c.text)}</span>
@@ -1730,8 +1793,8 @@ function renderFridgeView() {
             active ? "active" : ""
           }" data-frg-filter="zone:${z.key}">
             <div class="zone-summary-title">
-              <span>${z.label}</span>
-              ${zUrgent > 0 ? `<span class="zone-urgent-pill">${zUrgent} 临期</span>` : ""}
+              <span>${{ chiller: "冷藏", freezer: "冷冻", pantry: "常温" }[z.key]}</span>
+              ${zUrgent > 0 ? `<span class="zone-urgent-pill">${zUrgent} 待查</span>` : ""}
             </div>
             <div class="zone-summary-meta">
               ${zItems.length} 样${zGrams > 0 ? ` · ${formatWeightGrams(zGrams)}` : ""}
@@ -1762,7 +1825,7 @@ function renderFridgeView() {
 
     const filters = [
       { key: "all", label: `全部 (${items.length})` },
-      { key: "urgent", label: `🚨 优先消灭 (${urgentCount})` },
+      { key: "urgent", label: `待检查 (${urgentCount})` },
       { key: "cooked", label: `🍱 熟食/卤味 (${cookedCount})` },
       { key: "zone:chiller", label: `🧊 冷藏 (${items.filter((i) => i.zone === "chiller").length})` },
       { key: "zone:freezer", label: `❄️ 冷冻 (${items.filter((i) => i.zone === "freezer").length})` },
@@ -1978,7 +2041,7 @@ function renderFridgeView() {
                       )}</span>`
                     : ""
                 }
-                ${zUrgent > 0 ? `<span class="zone-urgent-pill">${zUrgent} 临期</span>` : ""}
+                ${zUrgent > 0 ? `<span class="zone-urgent-pill">${zUrgent} 待查</span>` : ""}
               </div>
               <span class="fridge-zone-collapse-hint">${
                 isCollapsed ? `▸ 展开（${zItems.length} 样）` : "▾ 收起"
@@ -2282,8 +2345,9 @@ function updateSummaryBadges() {
     if (wishPill) wishPill.textContent = `${wishItems.length} 道`;
     const mobileWishBadge = document.getElementById("mobile-wishlist-badge");
     if (mobileWishBadge) {
-      mobileWishBadge.textContent = String(wishItems.length);
-      mobileWishBadge.classList.toggle("hidden", wishItems.length === 0);
+      const count = wishItems.length + state.wishlist.customItems.filter((item) => !item.checked).length;
+      mobileWishBadge.textContent = String(count);
+      mobileWishBadge.classList.toggle("hidden", count === 0);
     }
 
     const frgCount = (state.fridge?.items || []).length;
@@ -2313,11 +2377,15 @@ function isViewVisible(view) {
   return false;
 }
 
+function renderCatalog() {
+  renderFilterChips();
+  renderRecipeGrid();
+  state.dirtyViews.delete("recipes");
+}
+
 function flushDirtyVisibleViews() {
   if (isViewVisible("recipes") && state.dirtyViews.has("recipes")) {
-    renderFilterChips();
-    renderRecipeGrid();
-    state.dirtyViews.delete("recipes");
+    renderCatalog();
   }
   if (isViewVisible("wishlist") && state.dirtyViews.has("wishlist")) {
     renderWishlistPane();
@@ -2333,18 +2401,9 @@ function flushDirtyVisibleViews() {
   }
 }
 
-function renderAll(forceAll = false) {
+function renderAll() {
   updateSummaryBadges();
   updateDefaultSpeech();
-  if (forceAll) {
-    renderFilterChips();
-    renderRecipeGrid();
-    renderWishlistPane();
-    renderSourcingView();
-    renderFridgeView();
-    state.dirtyViews.clear();
-    return;
-  }
   state.dirtyViews.add("recipes");
   state.dirtyViews.add("wishlist");
   state.dirtyViews.add("sourcing");
@@ -2365,18 +2424,15 @@ async function openRecipeDetail(recipeId, { skipHistory = false } = {}) {
   })}<p class="muted-text">阿咩豹正在翻开菜谱…</p></div>`;
   openModal("recipe-detail-modal", { skipHistory });
 
-  let recipe = state.recipeCache.get(recipeId);
-  if (!recipe) {
-    try {
-      const res = await api.getRecipe(recipeId);
-      recipe = res.recipe;
-      if (recipe) state.recipeCache.set(recipeId, recipe);
-    } catch (err) {
-      container.innerHTML = `<p class="form-error">${escapeHtml(err.message)}</p>`;
-      return;
-    }
+  try {
+    const recipe = await loadRecipe(recipeId);
+    if (state.currentDetailId !== recipeId || !recipe) return;
+    renderRecipeDetailContent(recipe);
+  } catch (err) {
+    if (state.currentDetailId !== recipeId) return;
+    const message = err.status ? err.message : "离线时只能查看已缓存的菜谱，请联网后再试";
+    container.innerHTML = `<p class="form-error">${escapeHtml(message)}</p>`;
   }
-  renderRecipeDetailContent(recipe);
 }
 
 function renderRecipeDetailContent(recipe) {
@@ -2586,6 +2642,7 @@ function renderRecipeDetailContent(recipe) {
 function resetEditorState(recipe = null) {
   state.editor = {
     id: recipe?.id || null,
+    expectedUpdatedAt: recipe?.updatedAt,
     dirty: false,
     tags: new Set(recipe?.tags || []),
     imageBase64: null,
@@ -2634,19 +2691,14 @@ async function openEditorForRecipe(recipeId = null) {
     openModal("recipe-editor-modal");
     return;
   }
-  let recipe = state.recipeCache.get(recipeId);
-  if (!recipe) {
-    try {
-      const res = await api.getRecipe(recipeId);
-      recipe = res.recipe;
-      if (recipe) state.recipeCache.set(recipeId, recipe);
-    } catch (err) {
-      showToast(err.message);
-      return;
-    }
+  try {
+    const recipe = await loadRecipe(recipeId);
+    if (!recipe) return;
+    resetEditorState(recipe);
+    openModal("recipe-editor-modal");
+  } catch (err) {
+    showToast(err.message);
   }
-  resetEditorState(recipe);
-  openModal("recipe-editor-modal");
 }
 
 function renderEditorPhotoPreview(dataUrl = null) {
@@ -2782,6 +2834,7 @@ async function saveEditorRecipe(continueNext = false) {
     steps,
     tips,
     status: isDraft ? "draft" : hasContent ? "complete" : "draft",
+    expectedUpdatedAt: state.editor.expectedUpdatedAt,
     imageBase64: state.editor.imageBase64,
     imageExt: state.editor.imageExt,
     removeImage: state.editor.removeImage
@@ -2810,9 +2863,22 @@ async function saveEditorRecipe(continueNext = false) {
       document.getElementById("editor-title").focus();
     } else {
       closeModal("recipe-editor-modal");
+      if (state.currentDetailId === res.recipe?.id) renderRecipeDetailContent(res.recipe);
       showToast(`已保存到私有小库：${title}`);
     }
   } catch (err) {
+    if (err.status === 409) {
+      state.recipeCache.delete(state.editor.id);
+      if (window.confirm(`${err.message}\n要将当前内容另存为新菜吗？取消可继续编辑。`)) {
+        state.editor.id = null;
+        document.getElementById("editor-title").value = `${title}（副本）`;
+        document.getElementById("editor-modal-title").textContent = "另存为新菜";
+        state.editor.existingImagePath = null;
+        renderEditorPhotoPreview();
+        showToast("请确认菜名和照片后保存，新菜不会覆盖原菜谱");
+      }
+      return;
+    }
     showToast(err.message);
   } finally {
     saveBtn.disabled = false;
@@ -3321,7 +3387,7 @@ function renderSettingsModal() {
   toggleBtn.className = state.chefMode ? "btn btn-warm btn-sm" : "btn btn-ice btn-sm";
 
   document.getElementById("sync-mode-label").textContent =
-    "数据保存在服务器本地目录（冰箱库存与年度饮食账本已冷热分离）";
+    "两台设备打开小厨房时会自动同步。退出后会清除本机离线记录。";
 
   const guestLabel = document.getElementById("guest-status-label");
   if (guestLabel) {
@@ -3390,6 +3456,7 @@ async function commitTagManagerChanges(renameMap = {}) {
     persistLocalSnapshot();
     renderTagManagerList();
     renderAll();
+    await ensureWishlistRecipesLoaded();
     showToast("分类标签已同步更新");
   } catch (err) {
     showToast(err.message);
@@ -3397,12 +3464,16 @@ async function commitTagManagerChanges(renameMap = {}) {
 }
 
 function persistLocalSnapshot() {
+  const wishlistRecipes = state.wishlist.items
+    .map((item) => state.recipeCache.get(item.recipeId))
+    .filter(Boolean);
   saveOfflineSnapshot({
     role: state.role,
     guestEnabled: state.guestEnabled,
     mode: state.mode,
     index: state.index,
     wishlist: state.wishlist,
+    wishlistRecipes,
     sourcing: state.sourcing,
     fridge: {
       version: 2,
@@ -3419,10 +3490,10 @@ async function toggleWishlistItem(recipeId) {
   try {
     const res = inWish
       ? await api.removeWishlist(recipeId)
-      : await api.addWishlist(recipeId, "");
+      : await api.addWishlist(recipeId);
     if (res.wishlist) state.wishlist = res.wishlist;
     persistLocalSnapshot();
-    renderAll();
+    refreshWishlistUi();
     if (state.currentDetailId === recipeId) {
       const rec = state.recipeCache.get(recipeId);
       if (rec) renderRecipeDetailContent(rec);
@@ -3545,6 +3616,10 @@ function openPantryToFridgeModal() {
 async function copyPantryListText() {
   const items = state.wishlist.items || [];
   const merged = mergePantryIngredients(items, state.recipeCache);
+  if (merged.missingRecipeIds.length) {
+    showToast("部分菜谱尚未载入，请重试后再复制");
+    return;
+  }
   const checkedMap = state.wishlist.checkedIngredients || {};
   const customItems = (state.wishlist.customItems || []).filter((c) => !c.checked);
   const sourcingItems = state.sourcing?.items || [];
@@ -3610,14 +3685,17 @@ async function copyPantryListText() {
 }
 
 async function handleCookDish(recipeId) {
-  if (state.role !== "family") return;
+  if (state.role !== "family" || cookingIds.has(recipeId)) return;
+  const order = state.wishlist.items.find((item) => item.recipeId === recipeId);
+  if (!order) return;
+  cookingIds.add(recipeId);
   await Promise.all([flushPendingPantryUpdates(), flushPendingFridgeConsumes()]);
   const cachedRecipe =
     state.recipeCache.get(recipeId) ||
     state.index.recipes.find((r) => r.id === recipeId) ||
     null;
   try {
-    const res = await api.markCooked(recipeId);
+    const res = await api.markCooked(recipeId, order.addedAt);
     if (res.wishlist) state.wishlist = res.wishlist;
     if (res.index) state.index = res.index;
     state.recipeCache.delete(recipeId);
@@ -3639,6 +3717,8 @@ async function handleCookDish(recipeId) {
     }
   } catch (err) {
     showToast(err.message);
+  } finally {
+    cookingIds.delete(recipeId);
   }
 }
 
@@ -3653,120 +3733,168 @@ function handleDeepLinkFromHash() {
   }
 }
 
-async function loadInitialWorkspace() {
-  const cached = loadOfflineSnapshot();
-  if (cached?.index && cached?.role === state.role) {
-    state.index = cached.index;
-    state.wishlist = cached.wishlist || state.wishlist;
-    state.sourcing = cached.sourcing || { items: [] };
-    state.fridge = { items: cached.fridge?.items || [], updatedAt: cached.fridge?.updatedAt || "" };
-    state.mode = cached.mode || state.mode;
-    state.guestEnabled = Boolean(cached.guestEnabled ?? state.guestEnabled);
-    renderAppShell();
+function refreshWishlistUi() {
+  updateSummaryBadges();
+  updateDefaultSpeech();
+  const ordered = new Set(state.wishlist.items.map((item) => item.recipeId));
+  for (const button of document.querySelectorAll("[data-toggle-wish]")) {
+    const selected = ordered.has(button.dataset.toggleWish);
+    if (selected === button.classList.contains("in-wishlist")) continue;
+    button.classList.toggle("in-wishlist", selected);
+    button.setAttribute("aria-label", selected ? "已在想吃清单" : "加入想吃清单");
+    button.setAttribute("aria-pressed", String(selected));
+    button.textContent = selected ? "♥ 想吃" : "♡ 想吃";
   }
+  state.dirtyViews.add("wishlist");
+  flushDirtyVisibleViews();
+}
 
-  try {
-    const data = await api.bootstrap();
-    state.role = data.role === "guest" ? "guest" : "family";
-    state.guestEnabled = Boolean(data.guestEnabled);
+function setSyncStatus(online) {
+  const status = document.getElementById("sync-status");
+  const text = online ? "已同步" : "离线浏览";
+  if (status.textContent !== text) status.textContent = text;
+  status.classList.toggle("offline", !online);
+}
+
+function applyWorkspace(data) {
+  const role = data.role === "guest" ? "guest" : "family";
+  if (state.role !== role) {
+    state.recipeCache.clear();
+    recipeRequests.clear();
+    state.fridgeLedgerData = null;
+    state.editingNoteRecipeId = null;
+    state.specialFilter = "all";
+    for (const id of MODAL_STACK_ORDER) closeModal(id);
+  }
+  state.authenticated = true;
+  state.role = role;
+  state.mode = data.mode || state.mode;
+  state.guestEnabled = Boolean(data.guestEnabled);
+  state.syncCursor = data.cursor || "";
+  if (data.index) {
+    const summaries = new Map(data.index.recipes.map((recipe) => [recipe.id, recipe]));
+    for (const [id, recipe] of state.recipeCache) {
+      const summary = summaries.get(id);
+      if (!summary || summary.updatedAt !== recipe.updatedAt) state.recipeCache.delete(id);
+    }
+    recipeRequests.clear();
     state.index = data.index;
-    state.wishlist = data.wishlist || state.wishlist;
-    state.sourcing = data.sourcing || { items: [] };
-    state.fridge = data.fridge || { items: [] };
+  }
+  if (data.wishlist) state.wishlist = data.wishlist;
+  if (data.sourcing) state.sourcing = data.sourcing;
+  if (data.fridge) {
+    state.fridge = data.fridge;
     state.fridgeLedgerDirty = true;
-    state.mode = data.mode || state.mode;
+    state.fridgeLedgerReqSeq += 1;
+    state.fridgeLedgerLoading = false;
+  }
+  for (const recipe of data.wishlistRecipes || []) state.recipeCache.set(recipe.id, recipe);
+}
+
+async function loadInitialWorkspace() {
+  const generation = ++syncGeneration;
+  try {
+    if (!state.authenticated && !getStoredToken()) {
+      const status = await api.checkAuth();
+      state.configured = Boolean(status.configured);
+      state.guestEnabled = Boolean(status.guestEnabled);
+      state.missingEnv = status.missing || [];
+      if (!status.authenticated) {
+        renderLockScreen();
+        return false;
+      }
+    }
+    const data = await api.bootstrap();
+    if (generation !== syncGeneration) return false;
+    applyWorkspace(data);
     state.lastSyncAt = Date.now();
     persistLocalSnapshot();
     renderAppShell();
-    await ensureWishlistRecipesLoaded();
+    setSyncStatus(true);
     handleDeepLinkFromHash();
+    await ensureWishlistRecipesLoaded();
+    return true;
   } catch (err) {
-    if (err.status === 401) {
+    if (generation !== syncGeneration) return false;
+    const cached = !err.status && loadOfflineSnapshot();
+    if (cached?.index && (!state.authenticated || cached.role === state.role)) {
+      applyWorkspace(cached);
+      renderAppShell();
+      setSyncStatus(false);
+      handleDeepLinkFromHash();
+      return false;
+    }
+    if (err.status === 401 || !state.authenticated || !state.lastSyncAt) {
+      if (err.status === 401) clearOfflineData();
       state.authenticated = false;
+      state.guestEnabled = Boolean(err.data?.guestEnabled);
+      state.configured = err.data?.configured ?? true;
+      state.missingEnv = err.data?.missing || [];
       renderLockScreen();
-      return;
     }
-    if (!cached) {
-      showToast(err.message);
-    }
+    if (err.status !== 401) showToast(err.message);
+    return false;
   }
 }
 
+function canRefresh() {
+  return state.authenticated && !document.hidden && !document.activeElement?.matches("[data-note-input]") &&
+    !recipeRequests.size &&
+    !pantryFlushPromise && !Object.keys(pendingPantryUpdates).length &&
+    !activeFridgeFlushPromise && !pendingFridgeConsumes.length &&
+    !MODAL_STACK_ORDER.some((id) => id !== "recipe-detail-modal" &&
+      !document.getElementById(id).classList.contains("hidden"));
+}
+
 async function maybeSilentRefresh() {
-  if (!state.authenticated) return;
-  if (document.visibilityState === "hidden") return;
-  if (Date.now() - state.lastSyncAt < SILENT_SYNC_INTERVAL_MS) return;
-  if (pantryFlushing || Object.keys(pendingPantryUpdates).length > 0) return;
-  if (activeFridgeFlushPromise || pendingFridgeConsumes.length > 0) return;
-
-  const busyModalIds = [
-    "recipe-editor-modal",
-    "sourcing-editor-modal",
-    "fridge-editor-modal",
-    "fridge-consume-modal",
-    "cook-deduct-modal",
-    "pantry-to-fridge-modal",
-    "import-backup-modal"
-  ];
-  if (busyModalIds.some((id) => !document.getElementById(id)?.classList.contains("hidden"))) {
-    return;
-  }
-
+  const writes = getWriteVersion();
+  if (syncPending || writes === null || !canRefresh()) return;
+  const generation = syncGeneration;
+  syncPending = true;
   try {
-    const data = await api.bootstrap();
+    const data = await api.bootstrap(state.syncCursor);
+    if (generation !== syncGeneration || writes !== getWriteVersion() || !canRefresh()) return;
     state.lastSyncAt = Date.now();
-    state.role = data.role === "guest" ? "guest" : "family";
-    state.guestEnabled = Boolean(data.guestEnabled);
-    state.index = data.index;
-    state.wishlist = data.wishlist || state.wishlist;
-    state.sourcing = data.sourcing || { items: [] };
-    state.fridge = data.fridge || { items: [] };
-    state.fridgeLedgerDirty = true;
+    setSyncStatus(true);
+    if (!data) return;
+    const previousRole = state.role;
+    applyWorkspace(data);
+    if (previousRole !== state.role) {
+      renderAppShell();
+    } else {
+      if (data.index || data.fridge) state.dirtyViews.add("recipes");
+      if (data.fridge) state.dirtyViews.add("fridge");
+      if (data.sourcing) state.dirtyViews.add("sourcing");
+      refreshWishlistUi();
+    }
+    const detailId = state.currentDetailId;
+    if (detailId) {
+      if (!state.index.recipes.some((recipe) => recipe.id === detailId)) {
+        closeModal("recipe-detail-modal");
+        showToast("这道菜已在另一台设备删除");
+      } else {
+        const recipe = await loadRecipe(detailId);
+        if (state.currentDetailId === detailId) renderRecipeDetailContent(recipe);
+      }
+    }
     persistLocalSnapshot();
-    applyRoleUi();
-    applyChefModeUi();
-    renderAll();
     await ensureWishlistRecipesLoaded();
   } catch (err) {
+    if (generation !== syncGeneration) return;
     if (err.status === 401) {
+      clearOfflineData();
       state.authenticated = false;
       renderLockScreen();
-    }
+    } else setSyncStatus(false);
+  } finally {
+    syncPending = false;
   }
 }
 
 async function initApp() {
   registerServiceWorker();
-  try {
-    const health = await api.health();
-    state.configured = Boolean(health.configured);
-    state.mode = health.mode || "local";
-    state.missingEnv = health.missing || [];
-    state.guestEnabled = Boolean(health.guestEnabled);
-
-    const authCheck = await api.checkAuth();
-    state.authenticated = Boolean(authCheck.authenticated);
-    state.role = authCheck.role === "guest" ? "guest" : "family";
-  } catch {
-    const cached = loadOfflineSnapshot();
-    if (cached?.index) {
-      state.authenticated = true;
-      state.role = cached.role === "guest" ? "guest" : "family";
-      state.index = cached.index;
-      state.wishlist = cached.wishlist || state.wishlist;
-      state.sourcing = cached.sourcing || { items: [] };
-      state.fridge = { items: cached.fridge?.items || [], updatedAt: cached.fridge?.updatedAt || "" };
-      renderAppShell();
-      showToast("当前处于离线浏览模式");
-      return;
-    }
-  }
-
-  if (state.authenticated) {
-    await loadInitialWorkspace();
-  } else {
-    renderLockScreen();
-  }
+  await loadInitialWorkspace();
+  window.setInterval(maybeSilentRefresh, SILENT_SYNC_INTERVAL_MS);
 }
 
 function switchDesktopTab(tab) {
@@ -3785,7 +3913,7 @@ function switchDesktopTab(tab) {
   flushDirtyVisibleViews();
 }
 
-function switchMobileTab(tab) {
+function switchMobileTab(tab, restoreScroll = false) {
   if (tab === "settings") {
     if (state.role !== "family") return;
     renderSettingsModal();
@@ -3799,6 +3927,8 @@ function switchMobileTab(tab) {
   if ((tab === "wishlist" || tab === "fridge") && state.role !== "family") {
     return;
   }
+  const currentTab = state.mobileTab;
+  tabScroll.set(currentTab, window.scrollY);
   state.mobileTab = tab;
   state.desktopTab =
     tab === "sourcing" ? "sourcing" : tab === "fridge" ? "fridge" : "recipes";
@@ -3808,16 +3938,15 @@ function switchMobileTab(tab) {
   }
   applyChefModeUi();
   flushDirtyVisibleViews();
+  window.scrollTo(0, restoreScroll && currentTab !== tab ? tabScroll.get(tab) || 0 : 0);
 }
 
 async function handleLogout() {
-  clearTimeout(pantryFlushTimer);
-  clearTimeout(fridgeConsumeFlushTimer);
-  pendingPantryUpdates = {};
-  pendingFridgeConsumes = [];
+  await Promise.all([flushPendingPantryUpdates(), flushPendingFridgeConsumes()]);
   cookingTimers.clearAll();
-  await api.logout();
+  await api.logout().catch(() => showToast("已清除本机缓存，未能连接服务器"));
   state.authenticated = false;
+  state.lastSyncAt = 0;
   state.role = "family";
   state.fridge = { items: [] };
   state.fridgeLedgerData = null;
@@ -3830,9 +3959,6 @@ async function handleLogout() {
     history: []
   };
   state.recipeCache.clear();
-  for (const id of MODAL_STACK_ORDER) {
-    closeModal(id);
-  }
   renderLockScreen();
 }
 
@@ -3980,7 +4106,7 @@ function bindEvents() {
   });
 
   document.querySelectorAll(".bottom-nav-item").forEach((btn) => {
-    btn.addEventListener("click", () => switchMobileTab(btn.dataset.tab));
+    btn.addEventListener("click", () => switchMobileTab(btn.dataset.tab, true));
   });
 
   const searchInput = document.getElementById("search-input");
@@ -3989,18 +4115,14 @@ function bindEvents() {
     state.search = searchInput.value;
     clearSearchBtn.classList.toggle("hidden", !state.search);
     clearTimeout(searchDebounceTimer);
-    searchDebounceTimer = setTimeout(() => {
-      renderRecipeGrid();
-      renderFilterChips();
-    }, 120);
+    searchDebounceTimer = setTimeout(renderCatalog, 120);
   });
   clearSearchBtn.addEventListener("click", () => {
     clearTimeout(searchDebounceTimer);
     state.search = "";
     searchInput.value = "";
     clearSearchBtn.classList.add("hidden");
-    renderRecipeGrid();
-    renderFilterChips();
+    renderCatalog();
   });
 
   document.getElementById("random-pick-btn").addEventListener("click", () => {
@@ -4014,6 +4136,7 @@ function bindEvents() {
     showToast(`🎲 阿咩豹抽中了：${pick.title}`);
     openRecipeDetail(pick.id);
   });
+  document.getElementById("more-recipes-btn").addEventListener("click", () => renderRecipeGrid(true));
 
   document.querySelectorAll(".filter-chips-scroll").forEach((el) => {
     enableHorizontalDragScroll(el);
@@ -4040,14 +4163,14 @@ function bindEvents() {
     if (allBtn) {
       state.selectedTags.clear();
       state.specialFilter = "all";
-      renderAll();
+      renderCatalog();
       return;
     }
     const specialBtn = e.target.closest("[data-special-filter]");
     if (specialBtn) {
       const val = specialBtn.dataset.specialFilter;
       state.specialFilter = state.specialFilter === val ? "all" : val;
-      renderAll();
+      renderCatalog();
       return;
     }
     const tagBtn = e.target.closest("[data-tag-filter]");
@@ -4056,13 +4179,13 @@ function bindEvents() {
       if (state.selectedTags.has(tagName)) state.selectedTags.delete(tagName);
       else state.selectedTags.add(tagName);
       if (state.specialFilter === "draft") state.specialFilter = "all";
-      renderAll();
+      renderCatalog();
     }
   });
 
   document.getElementById("tag-logic-btn").addEventListener("click", () => {
     state.tagLogic = state.tagLogic === "and" ? "or" : "and";
-    renderAll();
+    renderCatalog();
   });
 
   document.getElementById("clear-filters-btn").addEventListener("click", () => {
@@ -4071,12 +4194,12 @@ function bindEvents() {
     clearSearchBtn.classList.add("hidden");
     state.selectedTags.clear();
     state.specialFilter = "all";
-    renderAll();
+    renderCatalog();
   });
 
   document.getElementById("view-toggle-btn").addEventListener("click", (e) => {
     state.viewMode = state.viewMode === "grid" ? "list" : "grid";
-    e.currentTarget.textContent = state.viewMode === "grid" ? "卡片视图" : "列表视图";
+    e.currentTarget.textContent = state.viewMode === "grid" ? "切换列表" : "切换卡片";
     renderRecipeGrid();
   });
 
@@ -4190,6 +4313,12 @@ function bindEvents() {
       openRecipeDetail(openTarget.dataset.openRecipe);
       return;
     }
+    if (e.target.closest("[data-cancel-note]")) {
+      state.editingNoteRecipeId = null;
+      renderWishlistPane();
+      maybeSilentRefresh();
+      return;
+    }
     const editNoteBtn = e.target.closest("[data-edit-note]");
     if (editNoteBtn) {
       state.editingNoteRecipeId = editNoteBtn.dataset.editNote;
@@ -4260,6 +4389,7 @@ function bindEvents() {
       try {
         const res = await api.mutateCustomItem({
           action: "toggle",
+          checked: !customRow.classList.contains("checked"),
           id: customRow.dataset.toggleCustom
         });
         if (res.wishlist) state.wishlist = res.wishlist;
@@ -4278,6 +4408,11 @@ function bindEvents() {
     }
   });
 
+  document.getElementById("pending-only-btn").addEventListener("click", () => {
+    state.pendingOnly = !state.pendingOnly;
+    renderWishlistPane();
+  });
+  document.getElementById("retry-ingredients-btn").addEventListener("click", ensureWishlistRecipesLoaded);
   document.getElementById("pantry-group-mode-btn").addEventListener("click", () => {
     state.pantryGroupMode = state.pantryGroupMode === "type" ? "channel" : "type";
     renderWishlistPane();
@@ -4395,6 +4530,7 @@ function bindEvents() {
       persistLocalSnapshot();
       renderWishlistPane();
     } catch (err) {
+      if (!input.value) input.value = text;
       showToast(err.message);
     }
   });
@@ -5634,10 +5770,13 @@ function bindEvents() {
   });
 
   document.getElementById("force-refresh-btn").addEventListener("click", async () => {
-    state.recipeCache.clear();
+    await Promise.all([flushPendingPantryUpdates(), flushPendingFridgeConsumes()]);
     state.fridgeLedgerData = null;
     state.fridgeLedgerDirty = true;
-    await loadInitialWorkspace();
+    if (!(await loadInitialWorkspace())) {
+      if (state.authenticated) showToast("刷新未完成，仍显示本机记录");
+      return;
+    }
     renderSettingsModal();
     showToast("已从服务器刷新最新菜谱和清单");
   });
@@ -5755,6 +5894,7 @@ function bindEvents() {
       persistLocalSnapshot();
       closeModal("import-backup-modal");
       renderAll();
+      await ensureWishlistRecipesLoaded();
       renderSettingsModal();
       showToast(
         `恢复成功！导入 ${res.importedRecipes || 0} 道菜谱、${res.importedImages || 0} 张照片`
@@ -5838,6 +5978,7 @@ function bindEvents() {
 
   document.addEventListener("visibilitychange", async () => {
     if (document.visibilityState === "hidden") {
+      flushPendingPantryUpdates();
       flushPendingFridgeConsumes();
       return;
     }
@@ -5853,6 +5994,9 @@ function bindEvents() {
   window.addEventListener("focus", () => {
     maybeSilentRefresh();
   });
+  window.addEventListener("online", maybeSilentRefresh);
+  window.addEventListener("offline", () => setSyncStatus(false));
+  window.addEventListener("pagehide", flushPendingPantryUpdates);
 }
 
 bindEvents();

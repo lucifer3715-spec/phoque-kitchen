@@ -482,6 +482,72 @@ test("end-to-end kitchen API: recipes, pantry ghost cleanup, sourcing CRUD, gues
   }
 });
 
+test("two devices receive only changed kitchen sections and never double-count an order", async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "ameibao-two-devices-"));
+  try {
+    const store = createLocalStore(tmpDir);
+    const env = {
+      KITCHEN_PASSWORD: "family-test",
+      GUEST_PASSWORD: "visitor-test",
+      AUTH_SECRET: "test-only-local-kitchen-for-two"
+    };
+    const login = async (passcode) => (await callApi(store, env, "/api/auth/login", {
+      method: "POST", body: { passcode }
+    })).data.token;
+    const token = await login(env.KITCHEN_PASSWORD);
+    const guest = await login(env.GUEST_PASSWORD);
+    const post = (route, body) => callApi(store, env, `/api/${route}`, { token, method: "POST", body });
+    const refresh = (cursor = "", viewer = token, target = store) =>
+      callApi(target, env, `/api/bootstrap?since=${cursor}`, { token: viewer });
+    const created = await post("recipes", {
+      title: "番茄蛋", mainIngredients: [{ name: "鸡蛋", amount: "3个" }], steps: ["炒蛋"]
+    });
+    const { id, updatedAt } = created.data.recipe;
+    const initial = (await refresh()).data;
+    const guestInitial = (await refresh("", guest)).data;
+    assert.ok(initial.cursor);
+    assert.equal((await refresh(initial.cursor)).status, 204);
+    await post("wishlist/add", { recipeId: id, note: "少油" });
+    await post("wishlist/add", { recipeId: id });
+    const order = (await refresh(initial.cursor)).data;
+    assert.equal(order.wishlist.items[0].note, "少油");
+    assert.equal(order.index, undefined);
+    assert.equal(order.fridge, undefined);
+    assert.equal(order.sourcing, undefined);
+    assert.equal((await refresh(guestInitial.cursor, guest)).status, 204);
+    const asGuest = (await refresh(order.cursor, guest)).data;
+    assert.deepEqual(asGuest.wishlist.items, []);
+    assert.equal(asGuest.wishlistRecipes, undefined);
+    assert.equal((await refresh()).data.wishlistRecipes[0].mainIngredients[0].amount, "3个");
+
+    const custom = await post("wishlist/custom-item", { action: "add", text: "牛奶一盒" });
+    const check = { action: "toggle", id: custom.data.wishlist.customItems[0].id, checked: true };
+    await post("wishlist/custom-item", check);
+    await post("wishlist/custom-item", check);
+    assert.equal((await refresh(order.cursor)).data.wishlist.customItems[0].checked, true);
+    const update = (title) => callApi(store, env, `/api/recipes/${id}`, {
+      token, method: "PUT", body: { title, expectedUpdatedAt: updatedAt, steps: ["炒匀"] }
+    });
+    assert.equal((await update("新做法")).status, 200);
+    assert.equal((await update("旧做法")).status, 409);
+    const updated = (await refresh(order.cursor)).data;
+    assert.equal(updated.index.recipes[0].title, "新做法");
+    assert.equal(updated.wishlist.items[0].title, "新做法");
+    const mark = () => post("wishlist/cook", { recipeId: id, addedAt: order.wishlist.items[0].addedAt });
+    const results = await Promise.all([mark(), mark()]);
+    assert.deepEqual(results.map((result) => result.status).sort(), [200, 409]);
+    const cooked = (await refresh(updated.cursor)).data;
+    assert.equal(cooked.wishlist.feedCount, 1);
+    assert.equal(cooked.index.recipes[0].cookCount, 1);
+    assert.equal((await refresh(cooked.cursor)).status, 204);
+    const restart = (await refresh(cooked.cursor, token, createLocalStore(tmpDir))).data;
+    assert.ok(restart.fridge && restart.index && restart.wishlist && restart.sourcing);
+    assert.notEqual(restart.cursor, cooked.cursor);
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
 function getFreePort() {
   return new Promise((resolve, reject) => {
     const srv = net.createServer();
@@ -493,7 +559,7 @@ function getFreePort() {
   });
 }
 
-test("dev-server blocks spoofed X-Forwarded-For / CF-Connecting-IP when TRUST_PROXY is disabled", async () => {
+test("dev-server negotiates gzip and ETags and uses the direct client address when TRUST_PROXY is disabled", async () => {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "ameibao-devsrv-test-"));
   const port = await getFreePort();
   const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -531,6 +597,20 @@ test("dev-server blocks spoofed X-Forwarded-For / CF-Connecting-IP when TRUST_PR
     });
 
     const baseUrl = `http://127.0.0.1:${port}`;
+    const script = await fetch(`${baseUrl}/js/app.js`, { headers: { "Accept-Encoding": "gzip" } });
+    assert.equal(script.headers.get("content-encoding"), "gzip");
+    assert.equal(script.headers.get("vary"), "Accept-Encoding");
+    const etag = script.headers.get("etag");
+    assert.ok(etag);
+    const bytes = await script.arrayBuffer();
+    assert.ok(Number(script.headers.get("content-length")) < bytes.byteLength);
+    const plain = await fetch(`${baseUrl}/js/app.js`, { headers: { "Accept-Encoding": "gzip;q=0" } });
+    assert.equal(plain.headers.get("content-encoding"), null);
+    assert.deepEqual(await plain.arrayBuffer(), bytes);
+    const cached = await fetch(`${baseUrl}/js/app.js`, { headers: { "If-None-Match": etag } });
+    assert.equal(cached.status, 304);
+    assert.equal((await cached.arrayBuffer()).byteLength, 0);
+
     for (let i = 0; i < 8; i += 1) {
       const res = await fetch(`${baseUrl}/api/auth/login`, {
         method: "POST",

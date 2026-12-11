@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 112">
+  <defs>
+    <g id="shadow">
+      <ellipse cx="80" cy="97" rx="53" ry="7" fill="#633a25" opacity=".12" stroke="none"/>
+    </g>
+    <g id="steam" fill="none" stroke="#fffdf5" stroke-width="3.8" stroke-linecap="round">
+      <path d="M56 28c-6-8 8-9 2-17m19 14c-7-9 9-11 3-20m18 22c-5-6 6-8 2-15"/>
+    </g>
+    <g id="pot" stroke="#593d34" stroke-width="2.8" stroke-linejoin="round">
+      <use href="#shadow"/>
+      <path d="M35 52C5 48 2 62 28 67m97-15c30-4 33 10 7 15" fill="none" stroke-width="7"/>
+      <path d="M35 52C5 48 2 62 28 67m97-15c30-4 33 10 7 15" fill="none" stroke="currentColor" stroke-width="3"/>
+      <path d="M25 47l5 31c5 26 95 26 100 0l5-31" fill="currentColor"/>
+      <path d="M37 76q1 7 16 11" stroke="#fff8dc" stroke-width="4" fill="none" stroke-linecap="round"/>
+      <ellipse cx="80" cy="49" rx="57" ry="22" fill="#fff5da"/>
+      <ellipse cx="80" cy="50" rx="49" ry="16.5" fill="#773c28" stroke-width="2"/>
+    </g>
+    <g id="leaf" stroke="#345b43" stroke-linejoin="round" stroke-width="1.7">
+      <path d="M0 0Q-13-12 6-19 14-7 0 0Z" fill="#91bf63"/>
+      <path d="m0 0 4-12" fill="none"/>
+    </g>
+    <g id="beef" stroke="#683323" stroke-width="2" stroke-linejoin="round">
+      <path d="m0 7 15-6 12 6-1 12-13 6-12-5z" fill="#a95830"/>
+      <path d="m0 7 13 6 14-6-12-6z" fill="#da8550"/>
+      <path d="M13 14v9" fill="none"/><path d="m5 13 4 2" stroke="#f6c18e" stroke-linecap="round"/>
+    </g>
+    <g id="egg" stroke-width="2.2" stroke="#874924">
+      <path d="M4 17C-2 7 12-2 21 2c6 3 14-3 21 6 9 12-3 17-13 17C18 29 7 27 4 17Z" fill="#fffdf2"/>
+      <ellipse cx="24" cy="13" rx="10" ry="8" fill="#ffb52e" stroke="#c37c28"/>
+      <path d="M19 12q1-3 4-3" stroke="#fff4b4" stroke-linecap="round" fill="none"/>
+    </g>
+    <g id="bowl" stroke="#473b38" stroke-width="2.6" stroke-linejoin="round">
+      <use href="#shadow"/>
+      <path d="M57 83v11c5 6 41 6 46 0V83Z" fill="#fff8e6"/>
+      <path d="M23 48q5 43 57 44 52-1 57-44Z" fill="currentColor"/>
+      <path d="M32 65q43 33 96 0" stroke="#fff9ec" stroke-width="5" fill="none"/>
+      <ellipse cx="80" cy="48" rx="57" ry="22" fill="#fffaf0"/>
+      <ellipse cx="80" cy="49" rx="49" ry="16" fill="#ffe2a8" stroke-width="1.8"/>
+    </g>
+    <g id="tomato" stroke="#893720" stroke-width="1.8">
+      <path d="M0 3C8-1 17 3 21 11 10 27-3 16 0 3Z" fill="#f3744f"/>
+      <path d="M4 6q2 8 9 6" fill="none" stroke="#ffc082" stroke-width="2.8"/>
+    </g>
+  </defs>
+  <g id="stew" color="#d96147">
+    <use href="#steam"/><use href="#pot"/>
+    <ellipse cx="80" cy="52" rx="47" ry="13" fill="#c96332"/>
+    <use href="#beef" transform="translate(43 32) rotate(-10)"/>
+    <use href="#beef" transform="translate(88 26) rotate(12)"/>
+    <path d="m42 55 8-10 19 6-4 10Zm55 3 5-15 16 5-1 9Z" fill="#ffbc45" stroke="#803b25" stroke-width="2.3"/>
+    <use href="#beef" x="68" y="39"/>
+    <use href="#leaf" transform="translate(79 43) rotate(-68)"/>
+    <use href="#leaf" transform="translate(79 43) rotate(25)"/>
+    <path d="m41 47 5-3m13 11 4 1m34 2 3-4m20-4 4 1" stroke="#ffeaa2" stroke-width="2.8" stroke-linecap="round"/>
+  </g>
+  <g id="soup" color="#73a7b6">
+    <use href="#steam"/><use href="#pot"/>
+    <ellipse cx="80" cy="52" rx="47.5" ry="14" fill="#ffb63b"/>
+    <path d="M52 55c6 8 53 10 56-1 3-9-38-12-42-4-3 6 21 8 24 4" stroke="#fff3c5" stroke-width="3.5" stroke-linecap="round" fill="none"/>
+    <path d="M108 53 136 16q6-4 8 3t-30 35" stroke="#563d33" stroke-width="2.4" fill="#b37744" stroke-linejoin="round"/>
+    <use href="#leaf" transform="translate(77 43) rotate(-60) scale(.9)"/>
+    <use href="#leaf" transform="translate(77 43) rotate(30) scale(.85)"/>
+    <g fill="#aa5e13"><circle cx="49" cy="49" r="1.8"/><circle cx="55" cy="46" r="1.3"/><circle cx="99" cy="53" r="1.4"/><circle cx="104" cy="44" r="1.5"/></g>
+  </g>
+  <g id="rice" color="#6495b9">
+    <use href="#bowl"/>
+    <path d="M34 50q-2-10 7-11 0-8 12-8 4-8 14-6 14-10 24-1 11-3 15 5 8-1 10 7 11 1 10 14-37 24-92 0Z" fill="#fffdf5" stroke="#644632" stroke-width="2.2"/>
+    <use href="#leaf" transform="translate(63 43) rotate(-61)"/>
+    <use href="#leaf" transform="translate(65 42) rotate(-14)"/>
+    <use href="#tomato" transform="translate(43 37) rotate(-16)"/>
+    <use href="#tomato" transform="translate(63 39) rotate(23) scale(.95)"/>
+    <use href="#beef" transform="translate(97 30) rotate(4) scale(.84)"/>
+    <use href="#egg" transform="translate(65 23) rotate(8) scale(1.09)"/>
+    <path d="m45 51 4 1m26 4 5 1m12-1 4-2m12-6 4 2" stroke="#699548" stroke-width="3.4" stroke-linecap="round"/>
+  </g>
+  <g id="noodles" color="#c9624b">
+    <use href="#bowl"/>
+    <ellipse cx="80" cy="51" rx="47" ry="13.5" fill="#de873e"/>
+    <path d="M89 57c-7-8-6-14-5-29m9 24q12-14 2-29m5 32q15-7 1-32" fill="none" stroke="#a66b25" stroke-width="6"/>
+    <path d="M89 57c-7-8-6-14-5-29m9 24q12-14 2-29m5 32q15-7 1-32M65 54q17 8 24 3m20-7q8-8 13 0M54 44q9-6 17 1" fill="none" stroke="#ffdb75" stroke-width="3.5" stroke-linecap="round"/>
+    <path d="m73 31 70-26m-67 29 71-17" fill="none" stroke="#6e3b27" stroke-width="4.5" stroke-linecap="round"/>
+    <path d="M84 35q-5-14 5-9l1 7m5-1q-4-16 5-10l2 8" fill="none" stroke="#ffc84e" stroke-width="4.4" stroke-linecap="round"/>
+    <use href="#leaf" transform="translate(55 46) rotate(-42)"/>
+    <use href="#leaf" transform="translate(53 45) rotate(24)"/>
+    <use href="#egg" transform="translate(39 41) rotate(-7) scale(.79)"/>
+  </g>
+  <g id="greens" color="#e5ac51">
+    <use href="#bowl"/>
+    <g stroke="#395d3a" stroke-width="2.5" fill="#7ca75c">
+      <path d="M34 48q-5-19 12-17 4-16 20-6 12-18 26-3 10-8 19 8 16-4 14 17-26 31-91 1Z"/>
+    </g>
+    <use href="#leaf" transform="translate(68 55) rotate(-40) scale(1.65)"/>
+    <use href="#leaf" transform="translate(84 46) rotate(-6) scale(1.5)"/>
+    <use href="#leaf" transform="translate(91 51) rotate(38) scale(1.7)"/>
+    <use href="#tomato" x="64" y="37"/>
+    <use href="#tomato" transform="translate(93 37) rotate(-25) scale(.9)"/>
+    <use href="#tomato" transform="translate(47 32) rotate(31) scale(.8)"/>
+    <path stroke="#fff1bb" stroke-width="3.4" stroke-linecap="round" d="m51 47 7 5m36-6-5 6m26-13-3 6M67 27l5 3"/>
+  </g>
+  <g id="kitchen">
+    <use href="#shadow"/><use href="#steam"/>
+    <g stroke="#3d4955" stroke-width="2.8" stroke-linejoin="round">
+      <circle cx="80" cy="31" r="7" fill="#ffb452"/>
+      <path fill="#77afc1" d="M30 79a50 45 0 0 1 100 0Z"/>
+      <path fill="#fffbef" d="M21 77h118l-13 11q-45 13-92 0Z"/>
+    </g>
+    <path fill="#fff4dc" d="M79 69c-23-14-7-25 0-16 9-9 24 2 0 16Z"/>
+    <path d="M44 65q3-11 15-16" stroke="#e5fbff" stroke-width="5" stroke-linecap="round" fill="none"/>
+  </g>
+</svg>

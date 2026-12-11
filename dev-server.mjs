@@ -2,6 +2,8 @@ import http from "node:http";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
 import { handleApiRequest } from "./server/router.js";
 import { createLocalStore, ensureLocalAuthSecret } from "./server/local-store.js";
 
@@ -10,6 +12,15 @@ const PUBLIC_DIR = path.join(__dirname, "public");
 const LOCAL_DB_DIR = path.join(__dirname, ".local-db");
 const PORT = Number(process.env.PORT || 8788);
 const MAX_BODY_BYTES = 15 * 1024 * 1024;
+const compress = promisify(gzip);
+const staticFiles = new Map();
+
+function acceptsGzip(request) {
+  return (request.headers["accept-encoding"] || "").split(",").some((entry) => {
+    const [encoding, quality] = entry.trim().toLowerCase().split(/\s*;\s*q\s*=\s*/);
+    return encoding === "gzip" && (quality === undefined || Number(quality) > 0);
+  });
+}
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -75,7 +86,7 @@ async function readRequestBody(req, maxBytes = MAX_BODY_BYTES) {
   return Buffer.concat(chunks);
 }
 
-async function serveStatic(reqPath, res) {
+async function serveStatic(reqPath, req, res) {
   let cleanPath;
   try {
     cleanPath = decodeURIComponent(reqPath.split("?")[0]);
@@ -91,26 +102,50 @@ async function serveStatic(reqPath, res) {
     res.end("Forbidden");
     return;
   }
+  let filePath = resolved;
+  let stat;
   try {
-    const stat = await fs.stat(resolved);
-    const filePath = stat.isDirectory() ? path.join(resolved, "index.html") : resolved;
-    const ext = path.extname(filePath).toLowerCase();
-    const data = await fs.readFile(filePath);
-    res.writeHead(200, {
-      "Content-Type": MIME_TYPES[ext] || "application/octet-stream",
-      "Cache-Control": "no-cache"
-    });
-    res.end(data);
+    stat = await fs.stat(filePath);
+    if (stat.isDirectory()) {
+      filePath = path.join(resolved, "index.html");
+      stat = await fs.stat(filePath);
+    }
   } catch {
     if (path.extname(cleanPath)) {
       res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
       res.end("Not Found");
       return;
     }
-    const indexHtml = await fs.readFile(path.join(PUBLIC_DIR, "index.html"));
-    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-    res.end(indexHtml);
+    filePath = path.join(PUBLIC_DIR, "index.html");
+    stat = await fs.stat(filePath);
   }
+  const ext = path.extname(filePath).toLowerCase();
+  const etag = `W/"${stat.size}-${stat.mtimeMs}"`;
+  const headers = {
+    "Content-Type": MIME_TYPES[ext] || "application/octet-stream",
+    "Cache-Control": "no-cache",
+    "ETag": etag,
+    "Vary": "Accept-Encoding"
+  };
+  if (req.headers["if-none-match"] === etag) {
+    res.writeHead(304, headers);
+    res.end();
+    return;
+  }
+  let asset = staticFiles.get(filePath);
+  if (asset?.etag !== etag) {
+    asset = { etag, bytes: await fs.readFile(filePath) };
+    staticFiles.set(filePath, asset);
+  }
+  let data = asset.bytes;
+  if (stat.size > 512 && /\.(html|js|css|json|svg|webmanifest)$/.test(ext) && acceptsGzip(req)) {
+    asset.compressed ??= compress(asset.bytes);
+    data = await asset.compressed;
+    headers["Content-Encoding"] = "gzip";
+  }
+  headers["Content-Length"] = data.length;
+  res.writeHead(200, headers);
+  res.end(req.method === "HEAD" ? undefined : data);
 }
 
 const env = await loadDevVars();
@@ -179,13 +214,18 @@ const server = http.createServer(async (req, res) => {
         outHeaders["Set-Cookie"] = webResponse.headers.get("set-cookie");
       }
 
-      const buf = Buffer.from(await webResponse.arrayBuffer());
+      let buf = Buffer.from(await webResponse.arrayBuffer());
+      if (buf.length > 1024 && outHeaders["content-type"]?.includes("application/json") && acceptsGzip(req)) {
+        buf = await compress(buf, { level: 4 });
+        outHeaders["Content-Encoding"] = "gzip";
+        outHeaders.Vary = "Accept-Encoding";
+      }
       res.writeHead(webResponse.status, outHeaders);
       res.end(buf);
       return;
     }
 
-    await serveStatic(url.pathname, res);
+    await serveStatic(url.pathname, req, res);
   } catch (err) {
     const status = err?.status && err.status >= 400 && err.status < 600 ? err.status : 500;
     res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });

@@ -1,78 +1,84 @@
-<svg width="512" height="512" viewBox="0 0 256 256" fill="none" xmlns="http://www.w3.org/2000/svg">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" id="seal">
+  <title>阿咩豹的小厨房 · 戴厨师帽、系小围裙的阿咩豹</title>
+  <style>#seal:target #sky{display:none}</style>
   <defs>
-    <linearGradient id="bgSky" x1="0" y1="0" x2="256" y2="256" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#5B94C4"/>
-      <stop offset="58%" stop-color="#87BEE7"/>
-      <stop offset="100%" stop-color="#FBF2E2"/>
+    <linearGradient id="air" x2=".35" y2="1">
+      <stop stop-color="#9dd4ee"/><stop offset="1" stop-color="#d6eff6"/>
     </linearGradient>
-    <radialGradient id="fur" cx="46%" cy="34%" r="68%">
-      <stop offset="0%" stop-color="#FDF9F4"/>
-      <stop offset="72%" stop-color="#F5EDE3"/>
-      <stop offset="100%" stop-color="#E5D8C9"/>
+    <radialGradient id="fur" cx=".43" cy=".33" r=".7">
+      <stop stop-color="#fffcf5"/><stop offset=".72" stop-color="#fff6ea"/><stop offset="1" stop-color="#ecdccb"/>
     </radialGradient>
-    <linearGradient id="apron" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#89C0E8"/>
-      <stop offset="100%" stop-color="#5B97C7"/>
+    <linearGradient id="toque" x2=".25" y2="1">
+      <stop stop-color="#fff"/><stop offset=".6" stop-color="#fffefa"/><stop offset="1" stop-color="#dbeaf4"/>
     </linearGradient>
-    <radialGradient id="muzzle" cx="50%" cy="30%" r="72%">
-      <stop offset="0%" stop-color="#626770"/>
-      <stop offset="48%" stop-color="#9297A0"/>
-      <stop offset="100%" stop-color="#CBC8C4"/>
-    </radialGradient>
+    <linearGradient id="apron" x2=".25" y2="1">
+      <stop stop-color="#abe1f7"/><stop offset="1" stop-color="#68add6"/>
+    </linearGradient>
+    <linearGradient id="nose" x1="0" y1=".8" x2=".92" y2=".2">
+      <stop stop-color="#c3c6ce"/><stop offset=".4" stop-color="#78889c"/><stop offset="1" stop-color="#485468"/>
+    </linearGradient>
+    <path id="spark" d="M0-12Q1-2 9 0 1 2 0 12-2 2-9 0-2-2 0-12"/>
+    <path id="body" d="M25 163C25 86 68 47 133 49c67 1 99 50 98 118-1 53-43 72-104 72-68 0-102-23-102-76Z"/>
+    <clipPath id="waist"><use href="#body"/></clipPath>
   </defs>
-  <rect width="256" height="256" rx="56" fill="url(#bgSky)"/>
-  <ellipse cx="128" cy="224" rx="76" ry="13" fill="#B69F83" fill-opacity="0.26"/>
-  <g transform="translate(28, 30)">
-    <!-- Tail fin -->
-    <path d="M148 154 C169 148, 179 158, 170 167 C177 174, 167 182, 146 170 Z" fill="#FAF3EA" stroke="#5A4B40" stroke-width="3.2" stroke-linejoin="round"/>
-    <!-- Chubby mochi seal body -->
-    <path d="M38 128 C36 74, 58 48, 100 48 C142 48, 164 74, 162 128 C160 165, 138 179, 100 179 C62 179, 40 165, 38 128 Z" fill="url(#fur)" stroke="#5A4B40" stroke-width="3.4" stroke-linejoin="round"/>
-    <!-- Chef hat -->
-    <g transform="rotate(-4 100 43)">
-      <path d="M67 45 C55 41, 53 20, 69 17 C74 6, 93 4, 101 12 C111 4, 128 7, 131 18 C146 22, 143 42, 131 45 Z" fill="#FFFFFF" stroke="#5A4B40" stroke-width="3.2" stroke-linejoin="round"/>
-      <rect x="67" y="40" width="64" height="14" rx="5" fill="#6BA5D4" stroke="#5A4B40" stroke-width="3"/>
-      <circle cx="121" cy="47" r="3.6" fill="#F7C76B" stroke="#5A4B40" stroke-width="1.5"/>
+  <g id="sky">
+    <path fill="url(#air)" d="M0 0h256v256H0z"/>
+    <ellipse cx="128" cy="233" rx="93" ry="12" fill="#5f9cbb" opacity=".36"/>
+  </g>
+  <g fill="#fffdf3">
+    <use href="#spark" x="30" y="61"/><use href="#spark" x="224" y="34"/>
+    <circle cx="38" cy="36" r="4"/><circle cx="231" cy="85" r="4.5"/>
+  </g>
+  <g transform="translate(3 7) scale(.976)" stroke="#353644" stroke-width="5.5" stroke-linejoin="round" stroke-linecap="round">
+    <g stroke-width="4.5" fill="url(#apron)">
+      <path d="M226 181q10 20-6 38l-2-9-10 2q11-14 6-26Z" fill="#70afd6"/>
+      <path d="M226 181q20 1 24 23l-9-3-5 9q-2-13-16-18Z"/>
+      <path d="M224 181c8-26 27-33 26-17 0 12-9 19-20 21Z"/>
+      <path d="M230 180q6-3 10-10" fill="none" stroke="#538bb8" stroke-width="3"/>
+      <rect x="218" y="176" width="19" height="16" rx="7"/>
     </g>
-    <!-- Baby-blue apron -->
-    <path d="M65 125 L135 125 L142 170 C128 176, 72 176, 58 170 Z" fill="url(#apron)" stroke="#5A4B40" stroke-width="3" stroke-linejoin="round"/>
-    <path d="M84 144 L116 144 C117 156, 111 164, 100 164 C89 164, 83 156, 84 144 Z" fill="#EBF5FC" stroke="#5A4B40" stroke-width="2.2"/>
-    <path d="M100 158 C97 155, 94 153, 94 150.5 C94 149, 95.3 147.8, 96.8 147.8 C98.2 147.8, 99.3 148.7, 100 149.8 C100.7 148.7, 101.8 147.8, 103.2 147.8 C104.7 147.8, 106 149, 106 150.5 C106 153, 103 155, 100 158 Z" fill="#F07B78"/>
-    <!-- Blush -->
-    <ellipse cx="57" cy="91" rx="8.4" ry="4.8" fill="#F7A7A0" fill-opacity="0.52"/>
-    <ellipse cx="143" cy="91" rx="8.4" ry="4.8" fill="#F7A7A0" fill-opacity="0.52"/>
-    <!-- Bean eyebrows -->
-    <ellipse cx="76" cy="66" rx="5.4" ry="3.2" transform="rotate(-9 76 66)" fill="#5B524B"/>
-    <ellipse cx="124" cy="66" rx="5.4" ry="3.2" transform="rotate(9 124 66)" fill="#5B524B"/>
-    <!-- Peaceful squinting eyes -->
-    <path d="M65 77 Q75 79.8 84 76.5" stroke="#2F2722" stroke-width="3.4" stroke-linecap="round" fill="none"/>
-    <path d="M116 76.5 Q125 79.8 135 77" stroke="#2F2722" stroke-width="3.4" stroke-linecap="round" fill="none"/>
-    <!-- Signature chubby gray speckled muzzle -->
-    <g transform="translate(100, 96)">
-      <ellipse cx="0" cy="1.5" rx="28.5" ry="16" fill="#E7D6CB" fill-opacity="0.52"/>
-      <path d="M0 -11.5 C6 -15.5, 25.5 -13.5, 26.5 -0.5 C27.5 10.5, 17 15, 8 14 C4 13.5, 1.5 11.5, 0 9.5 C-1.5 11.5, -4 13.5, -8 14 C-17 15, -27.5 10.5, -26.5 -0.5 C-25.5 -13.5, -6 -15.5, 0 -11.5 Z" fill="url(#muzzle)" stroke="#7C746E" stroke-width="1.35" stroke-linejoin="round"/>
-      <circle cx="-11.5" cy="-4.5" r="1.5" fill="#373B42" fill-opacity="0.86"/>
-      <circle cx="-17.5" cy="-2.5" r="1.6" fill="#373B42" fill-opacity="0.86"/>
-      <circle cx="-21.5" cy="1.2" r="1.5" fill="#373B42" fill-opacity="0.86"/>
-      <circle cx="-10" cy="1.8" r="1.5" fill="#373B42" fill-opacity="0.86"/>
-      <circle cx="-16" cy="4.3" r="1.7" fill="#373B42" fill-opacity="0.86"/>
-      <circle cx="-20.2" cy="7.2" r="1.4" fill="#373B42" fill-opacity="0.86"/>
-      <circle cx="-10.8" cy="8.2" r="1.5" fill="#373B42" fill-opacity="0.86"/>
-      <circle cx="11.5" cy="-4.5" r="1.5" fill="#373B42" fill-opacity="0.86"/>
-      <circle cx="17.5" cy="-2.5" r="1.6" fill="#373B42" fill-opacity="0.86"/>
-      <circle cx="21.5" cy="1.2" r="1.5" fill="#373B42" fill-opacity="0.86"/>
-      <circle cx="10" cy="1.8" r="1.5" fill="#373B42" fill-opacity="0.86"/>
-      <circle cx="16" cy="4.3" r="1.7" fill="#373B42" fill-opacity="0.86"/>
-      <circle cx="20.2" cy="7.2" r="1.4" fill="#373B42" fill-opacity="0.86"/>
-      <circle cx="10.8" cy="8.2" r="1.5" fill="#373B42" fill-opacity="0.86"/>
-      <path d="M0 -3.5 L0 9.5" stroke="#363940" stroke-width="2.1" stroke-linecap="round"/>
-      <path d="M-6.5 12.5 Q-2.2 12.8 0 9.5 Q2.2 12.8 6.5 12.5" stroke="#3E4148" stroke-width="1.9" stroke-linecap="round" fill="none"/>
-      <path d="M-6.6 -10.5 C-6.6 -13.6, 6.6 -13.6, 6.6 -10.5 C6.6 -6.4, 2.5 -2.8, 0 -2.8 C-2.5 -2.8, -6.6 -6.4, -6.6 -10.5 Z" fill="#2C2F34"/>
-      <ellipse cx="-1.8" cy="-10.6" rx="2" ry="1" fill="#6F747D" fill-opacity="0.65"/>
+    <use href="#body" fill="url(#fur)" stroke="none"/>
+    <path fill="none" d="M135 149q-4 11-5 17" stroke="#decdbe" stroke-width="2.3" stroke-dasharray="4 5"/>
+    <g clip-path="url(#waist)" stroke-width="4.5">
+      <path fill="url(#apron)" d="M47 163q-1 35-15 61l26 21h140l26-21q-14-26-15-61Z"/>
+      <path fill="none" stroke="#5795be" stroke-width="3.5" d="M75 175q-2 15-11 26m117-26q2 15 11 26"/>
+      <path fill="none" stroke="#dcf6ff" stroke-width="2.5" stroke-dasharray="3 5" d="M51 212q77 34 154 0"/>
+      <path fill="#7cbde2" d="M20 146c50 26 166 26 216 0v17c-50 26-166 26-216 0Z"/>
+      <g fill="#ffd075" stroke-width="3">
+        <circle cx="85" cy="171" r="4.5"/><circle cx="171" cy="171" r="4.5"/>
+      </g>
+      <path fill="#fffdf6" d="M100 193q0-4 4-4h48q4 0 4 4v6q0 25-28 25t-28-25Z" stroke-width="3.5"/>
+      <path fill="#f57568" stroke="#a44547" stroke-width="2" d="M128 218c-6-4-17-10-17-17 0-9 12-11 17-4 5-7 17-5 17 4 0 7-11 13-17 17Z"/>
     </g>
-    <!-- Flippers with claw stripes -->
-    <ellipse cx="44" cy="136" rx="16" ry="10.5" transform="rotate(-24 44 136)" fill="#FAF3EA" stroke="#5A4B40" stroke-width="3"/>
-    <path d="M30 140 L34 142.5 M31.5 136 L35.5 138.5 M34 132.5 L38 135 M37.5 130 L41 132.5" stroke="#55585E" stroke-width="1.65" stroke-linecap="round"/>
-    <ellipse cx="156" cy="136" rx="16" ry="10.5" transform="rotate(24 156 136)" fill="#FAF3EA" stroke="#5A4B40" stroke-width="3"/>
-    <path d="M170 140 L166 142.5 M168.5 136 L164.5 138.5 M166 132.5 L162 135 M162.5 130 L159 132.5" stroke="#55585E" stroke-width="1.65" stroke-linecap="round"/>
+    <use href="#body" fill="none"/>
+    <g transform="rotate(3 124 62)">
+      <path fill="#dfcfc1" stroke="none" opacity=".63" d="M67 81q55-12 117-2l-5-16H71Z"/>
+      <path fill="url(#toque)" d="M67 63C46 61 36 40 51 26c10-10 28-10 40 0 10-27 52-27 63 0 11-10 30-10 40 1 14 16 4 35-15 37Z"/>
+      <path fill="none" stroke="#b3cbdc" stroke-width="4" d="M78 42q6 6 6 14m21-18 3 15m31-15-2 15m30-11q-6 6-6 14"/>
+      <path fill="none" stroke-width="4.5" d="M91 26q-2 4-2 8m65-8q2 4 2 8"/>
+      <path fill="url(#apron)" d="M63 61q-1-6 6-7 53-9 108 0 7 1 6 7l-1 11q-1 5-6 4-52-9-106 1-5 1-6-5Z"/>
+      <path fill="none" stroke="#eafaff" stroke-width="2.5" stroke-dasharray="3 5" d="M74 65q48-9 98-1"/>
+    </g>
+    <g transform="rotate(6 130 108)">
+      <g fill="#ffb7aa" stroke="none" opacity=".75">
+        <ellipse cx="65" cy="124" rx="17" ry="9"/><ellipse cx="198" cy="123" rx="16" ry="9"/>
+      </g>
+      <path d="M106 88h2m39-2h2" stroke="#61616a" stroke-width="4.2"/>
+      <path d="M78 101q10-4 21-1m66 0q10-2 21 2" stroke="#302c33" fill="none" stroke-width="6"/>
+      <ellipse cx="175" cy="102" rx="23" ry="17" transform="rotate(33 175 102)" stroke="#231f28" stroke-width="7" fill="none"/>
+      <path fill="#d8bfae" opacity=".48" stroke="none" d="M91 131q0-20 43-20t42 24q1 25-20 22l-22-5-25 5q-20 0-18-26Z"/>
+      <path fill="url(#nose)" stroke-width="4" d="M133 105c-26 0-43 12-43 29 0 14 10 20 25 15q18-7 33 0c15 6 27-1 27-15 0-16-18-29-42-29Z"/>
+      <path d="M133 108q2 17-1 37" fill="none" stroke="#414b60" stroke-width="3"/>
+      <path d="M101 124q5-7 15-9" fill="none" stroke="#d4d9e0" stroke-width="3.5"/>
+      <g stroke="none" fill="#364055">
+        <circle cx="104" cy="133" r="3.2"/><circle cx="114" cy="128" r="2.6"/><circle cx="116" cy="139" r="3.1"/>
+        <circle cx="148" cy="127" r="2.8"/><circle cx="158" cy="132" r="3.1"/><circle cx="149" cy="139" r="3"/>
+      </g>
+    </g>
+    <g fill="#fff5e7">
+      <path d="M52 143c-3 16 15 28 10 43-4 13-24 7-33-6-10-13-12-31-2-45"/>
+      <path d="M204 143c3 16-15 28-10 43 4 13 24 7 33-6 10-13 12-31 2-45"/>
+    </g>
+    <path d="m40 175 5 9m3-12 6 10m162-7-5 9m-3-12-6 10" fill="none" stroke="#707887" stroke-width="3.5"/>
   </g>
 </svg>

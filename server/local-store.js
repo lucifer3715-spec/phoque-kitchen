@@ -82,6 +82,9 @@ export function createLocalStore(rootDir) {
   const dbDir = path.resolve(rootDir);
   let writeChain = Promise.resolve();
   const ledgerJsonCache = new Map();
+  const versions = Object.fromEntries(
+    ["index", "wishlist", "sourcing", "fridge"].map((key) => [key, crypto.randomUUID()])
+  );
 
   function withWriteLock(fn) {
     const run = writeChain.then(fn, fn);
@@ -103,6 +106,17 @@ export function createLocalStore(rootDir) {
 
   function isCachedLedgerPath(relPath) {
     return normalizeRel(relPath).startsWith("data/fridge-logs/");
+  }
+
+  function recordChange(relPath) {
+    const key = normalizeRel(relPath);
+    if (isCachedLedgerPath(key)) {
+      ledgerJsonCache.delete(key);
+      versions.fridge = crypto.randomUUID();
+      return;
+    }
+    const section = /^data\/(\w+)\.json$/.exec(key)?.[1];
+    if (Object.hasOwn(versions, section)) versions[section] = crypto.randomUUID();
   }
 
   async function readJsonCached(relPath) {
@@ -133,14 +147,17 @@ export function createLocalStore(rootDir) {
   return createKitchenStore({
     mode: "local",
 
-    async readBootstrapRaw() {
-      const [rawIndex, rawWishlist, rawSourcing, rawFridge] = await Promise.all([
-        readJsonSafe(resolveSafe("data/index.json")),
-        readJsonSafe(resolveSafe("data/wishlist.json")),
-        readJsonSafe(resolveSafe("data/sourcing.json")),
-        readJsonSafe(resolveSafe("data/fridge.json"))
-      ]);
-      return { rawIndex, rawWishlist, rawSourcing, rawFridge };
+    readBootstrapRaw(keys) {
+      return withWriteLock(async () => {
+        const entries = await Promise.all(keys.map(async (key) => [
+          key, await readJsonSafe(resolveSafe(`data/${key}.json`))
+        ]));
+        return Object.fromEntries(entries);
+      });
+    },
+
+    getVersions() {
+      return { ...versions };
     },
 
     async readRecipeRaw(id) {
@@ -192,16 +209,12 @@ export function createLocalStore(rootDir) {
           } else if (change.contentUtf8 !== undefined) {
             await writeFileAtomic(target, change.contentUtf8);
           }
-          if (isCachedLedgerPath(change.path)) {
-            ledgerJsonCache.delete(normalizeRel(change.path));
-          }
+          recordChange(change.path);
         }
         for (const change of deletes) {
           const target = resolveSafe(change.path);
           await unlinkSafe(target);
-          if (isCachedLedgerPath(change.path)) {
-            ledgerJsonCache.delete(normalizeRel(change.path));
-          }
+          recordChange(change.path);
         }
         return responseData;
       });
