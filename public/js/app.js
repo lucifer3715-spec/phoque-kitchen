@@ -11,6 +11,8 @@ import {
 } from "./api.js";
 import { getAmeibaoSvg, nextAmeibaoQuote, renderAmeibao } from "./ameibao.js";
 import { buildStockGuide, compareStockMatches, recipeCover, shoppingProgress, stockHint } from "./menu.js";
+import { bindFridgeScanner } from "./fridge-scan.js";
+import { groupPackages } from "./scan-matching.js";
 import {
   FOOD_GROUPS,
   canonicalizeIngredientName,
@@ -55,6 +57,8 @@ const PRESET_SOURCING_TAGS = [
   "空气炸锅"
 ];
 const MODAL_STACK_ORDER = [
+  "vision-modal",
+  "fridge-scan-modal",
   "import-backup-modal",
   "pantry-to-fridge-modal",
   "cook-deduct-modal",
@@ -184,6 +188,7 @@ let previousFilter = "";
 let pendingFridgeConsumes = [];
 let fridgeConsumeFlushTimer = null;
 let activeFridgeFlushPromise = null;
+let fridgeScanner;
 let handlingPopState = false;
 
 const wakeLockCtrl = createWakeLockController({
@@ -358,6 +363,7 @@ function closeModal(id) {
   const modal = document.getElementById(id);
   if (modal) {
     modal.classList.add("hidden");
+    fridgeScanner?.close(id);
     if (id === "recipe-detail-modal") {
       state.currentDetailId = null;
       wakeLockCtrl.release();
@@ -378,6 +384,7 @@ function closeModal(id) {
 }
 
 function attemptCloseModal(id) {
+  if (id === "fridge-scan-modal" && !fridgeScanner.canClose()) return false;
   if (id === "recipe-editor-modal" && state.editor.dirty) {
     if (!window.confirm("菜谱还有未保存的改动，确定要放弃修改吗？")) {
       return false;
@@ -498,6 +505,7 @@ function applyRoleUi() {
 }
 
 function syncMobilePanes() {
+  document.getElementById("app-shell").dataset.pane = state.mobileTab;
   document
     .getElementById("catalog-pane")
     .classList.toggle("active-mobile-pane", state.mobileTab === "catalog");
@@ -513,6 +521,8 @@ function syncMobilePanes() {
 
   document.querySelectorAll(".bottom-nav-item").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.tab === state.mobileTab);
+    if (btn.dataset.tab === state.mobileTab) btn.setAttribute("aria-current", "page");
+    else btn.removeAttribute("aria-current");
   });
 }
 
@@ -1752,6 +1762,7 @@ function renderFridgeView() {
 
   document.querySelectorAll("[data-fridge-subtab]").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.fridgeSubtab === state.fridgeSubtab);
+    btn.setAttribute("aria-pressed", String(btn.dataset.fridgeSubtab === state.fridgeSubtab));
   });
   document
     .getElementById("fridge-stock-view")
@@ -1797,7 +1808,7 @@ function renderFridgeView() {
               ${zUrgent > 0 ? `<span class="zone-urgent-pill">${zUrgent} 待查</span>` : ""}
             </div>
             <div class="zone-summary-meta">
-              ${zItems.length} 样${zGrams > 0 ? ` · ${formatWeightGrams(zGrams)}` : ""}
+              ${zItems.length} 份${zGrams > 0 ? ` · ${formatWeightGrams(zGrams)}` : ""}
             </div>
           </button>
         `;
@@ -1827,9 +1838,6 @@ function renderFridgeView() {
       { key: "all", label: `全部 (${items.length})` },
       { key: "urgent", label: `待检查 (${urgentCount})` },
       { key: "cooked", label: `🍱 熟食/卤味 (${cookedCount})` },
-      { key: "zone:chiller", label: `🧊 冷藏 (${items.filter((i) => i.zone === "chiller").length})` },
-      { key: "zone:freezer", label: `❄️ 冷冻 (${items.filter((i) => i.zone === "freezer").length})` },
-      { key: "zone:pantry", label: `🧺 常温 (${items.filter((i) => i.zone === "pantry").length})` },
       ...groupFilters
     ];
     filterEl.innerHTML = filters
@@ -1845,7 +1853,7 @@ function renderFridgeView() {
   const filtered = getFilteredFridgeItems();
   const countLabel = document.getElementById("fridge-count-label");
   if (countLabel) {
-    countLabel.textContent = `显示 ${filtered.length} / ${items.length} 样在库食材`;
+    countLabel.textContent = filtered.length === items.length ? `在库 ${items.length} 份` : `${filtered.length} / ${items.length} 份`;
   }
   const hasFilters = Boolean(state.fridgeSearch.trim()) || state.fridgeFilter !== "all";
   document
@@ -1855,12 +1863,13 @@ function renderFridgeView() {
   const groupZoneBtn = document.getElementById("fridge-group-zone-btn");
   if (groupZoneBtn) {
     groupZoneBtn.classList.toggle("active", state.fridgeGroupByZone);
+    groupZoneBtn.setAttribute("aria-pressed", String(state.fridgeGroupByZone));
   }
   const viewModeBtn = document.getElementById("fridge-view-mode-btn");
   if (viewModeBtn) {
     viewModeBtn.classList.toggle("active", state.fridgeViewMode === "compact");
-    viewModeBtn.textContent =
-      state.fridgeViewMode === "compact" ? "📋 紧凑视图" : "🃏 卡片视图";
+    viewModeBtn.textContent = state.fridgeViewMode === "compact" ? "紧凑" : "卡片";
+    viewModeBtn.setAttribute("aria-pressed", String(state.fridgeViewMode === "compact"));
   }
 
   const listEl = document.getElementById("fridge-list-container");
@@ -1902,6 +1911,11 @@ function renderFridgeView() {
   const renderFridgeItemHtml = (item, { showZoneInMeta = true } = {}) => {
     const st = computeFreshnessStatus(item, nowMs);
     const grp = FOOD_GROUPS[item.foodGroup] || FOOD_GROUPS.other;
+    const packs = [
+      item.packGrams ? `<span class="mini-tag color-wheat">原装 ${escapeHtml(formatWeightGrams(item.packGrams))}</span>` : "",
+      item.packCount > 1 ? `<span class="pack-count">× ${item.packCount} 包</span>` : ""
+    ].join("");
+    const eatText = item.packCount > 1 ? "吃一包" : "吃完";
 
     if (state.fridgeViewMode === "compact") {
       const compactWeight = formatWeightGrams(item.grams);
@@ -1915,6 +1929,7 @@ function renderFridgeView() {
             <div class="fridge-compact-top">
               <span class="fridge-compact-name">${grp.emoji} ${escapeHtml(item.name)}</span>
               ${compactWeight ? `<span class="fridge-weight-pill">${escapeHtml(compactWeight)}</span>` : ""}
+              ${packs}
               ${
                 item.quantityNote
                   ? `<span class="mini-tag color-wheat">${escapeHtml(item.quantityNote)}</span>`
@@ -1934,7 +1949,7 @@ function renderFridgeView() {
           <div class="fridge-compact-actions">
             <button type="button" class="btn btn-ice btn-xs" data-frg-eat-all="${escapeHtml(
               item.id
-            )}">😋 吃完</button>
+            )}">😋 ${eatText}</button>
             <button type="button" class="mini-pill-btn" data-frg-consume="${escapeHtml(
               item.id
             )}">✂️ 部分</button>
@@ -1968,6 +1983,7 @@ function renderFridgeView() {
           <span class="mini-tag color-sky">${prepText[item.prepType] || "🥩 生鲜"}</span>
           <span class="mini-tag color-sage">${grp.label}</span>
           ${weightText ? `<span class="fridge-weight-pill">⚖️ ${escapeHtml(weightText)}</span>` : ""}
+          ${packs}
           ${
             item.quantityNote
               ? `<span class="mini-tag color-wheat">${escapeHtml(item.quantityNote)}</span>`
@@ -1981,7 +1997,7 @@ function renderFridgeView() {
           <div class="sourcing-action-left">
             <button type="button" class="btn btn-ice btn-sm" data-frg-eat-all="${escapeHtml(
               item.id
-            )}">😋 吃完</button>
+            )}">😋 ${eatText}</button>
             <button type="button" class="mini-pill-btn" data-frg-consume="${escapeHtml(
               item.id
             )}">✂️ 吃一部分</button>
@@ -2033,7 +2049,7 @@ function renderFridgeView() {
             >
               <div class="fridge-zone-section-title">
                 <span>${z.label}</span>
-                <span class="mini-tag color-sky">${zItems.length} 样</span>
+                <span class="mini-tag color-sky">${zItems.length} 份</span>
                 ${
                   zGrams > 0
                     ? `<span class="fridge-weight-pill">${escapeHtml(
@@ -2044,14 +2060,14 @@ function renderFridgeView() {
                 ${zUrgent > 0 ? `<span class="zone-urgent-pill">${zUrgent} 待查</span>` : ""}
               </div>
               <span class="fridge-zone-collapse-hint">${
-                isCollapsed ? `▸ 展开（${zItems.length} 样）` : "▾ 收起"
+                isCollapsed ? `▸ 展开（${zItems.length} 份）` : "▾ 收起"
               }</span>
             </button>
             ${
               isCollapsed
                 ? ""
                 : `<div class="${itemsWrapClass} fridge-zone-section-body">
-                     ${zItems
+                     ${groupPackages(zItems)
                        .map((item) => renderFridgeItemHtml(item, { showZoneInMeta: false }))
                        .join("")}
                    </div>`
@@ -2064,7 +2080,7 @@ function renderFridgeView() {
   }
 
   listEl.className = itemsWrapClass;
-  listEl.innerHTML = filtered
+  listEl.innerHTML = groupPackages(filtered)
     .map((item) => renderFridgeItemHtml(item, { showZoneInMeta: true }))
     .join("");
 }
@@ -3038,6 +3054,7 @@ function updateFridgeMergeHint() {
   const match = nameCanon
     ? (state.fridge?.items || []).find(
         (x) =>
+          !x.packBatch &&
           x.zone === state.fridgeEditor.zone &&
           x.prepType === state.fridgeEditor.prepType &&
           canonicalizeIngredientName(x.name) === nameCanon
@@ -3308,7 +3325,7 @@ function openCookDeductModal(recipe) {
 
   const mainIngs = recipe.mainIngredients || [];
   const seaIngs = recipe.seasonings || [];
-  const entries = matches.map((frgItem) => {
+  const entries = groupPackages(matches).map((frgItem) => {
     let recipeGrams = null;
     const findGramsInList = (ings) => {
       for (const ing of ings) {
@@ -3358,16 +3375,16 @@ function openCookDeductModal(recipe) {
         options.push(`<option value="${halfAmt}">扣减一半 (${halfAmt}g)</option>`);
       }
       options.push(
-        `<option value="ALL" ${!canUseRecipeAmt ? "selected" : ""}>全部吃完清出</option>`
+        `<option value="ALL" ${!canUseRecipeAmt ? "selected" : ""}>${item.packCount > 1 ? "吃完一包" : "全部吃完清出"}</option>`
       );
 
       return `
         <div class="cook-deduct-row" data-deduct-id="${escapeHtml(item.id)}">
           <label class="cook-deduct-check">
-            <input type="checkbox" checked data-deduct-check="${escapeHtml(item.id)}" />
-            <span>${grp.emoji} ${escapeHtml(item.name)}</span>
+            <input type="checkbox" ${item.packBatch ? "" : "checked"} data-deduct-check="${escapeHtml(item.id)}" />
+            <span>${grp.emoji} ${escapeHtml(item.name)}${item.packCount > 1 ? ` × ${item.packCount} 包` : ""}</span>
             <span class="muted-text">${
-              item.grams ? `剩 ${formatWeightGrams(item.grams)}` : item.quantityNote || ""
+              item.grams ? `剩 ${formatWeightGrams(item.grams)}` : escapeHtml(item.quantityNote)
             }</span>
           </label>
           <select class="cook-deduct-mode" data-deduct-select="${escapeHtml(item.id)}">
@@ -3383,7 +3400,7 @@ function openCookDeductModal(recipe) {
 
 function renderSettingsModal() {
   const toggleBtn = document.getElementById("settings-chef-toggle");
-  toggleBtn.textContent = state.chefMode ? "已开启主厨模式（点此关闭）" : "开启主厨模式";
+  toggleBtn.textContent = state.chefMode ? "关闭主厨" : "开启主厨";
   toggleBtn.className = state.chefMode ? "btn btn-warm btn-sm" : "btn btn-ice btn-sm";
 
   document.getElementById("sync-mode-label").textContent =
@@ -4037,6 +4054,18 @@ function enableHorizontalDragScroll(el) {
 }
 
 function bindEvents() {
+  fridgeScanner = bindFridgeScanner({
+    openModal, closeModal, showToast, escapeHtml, defaultZone: inferDefaultFridgeZone,
+    flush: flushPendingFridgeConsumes,
+    applyFridge(fridge) {
+      state.fridge = fridge;
+      state.fridgeLedgerDirty = true;
+      state.fridgeLedgerReqSeq += 1;
+      state.fridgeLedgerLoading = false;
+      persistLocalSnapshot();
+      renderAll();
+    }
+  });
   document.getElementById("toggle-passcode-vis").addEventListener("click", () => {
     const input = document.getElementById("passcode-input");
     input.type = input.type === "password" ? "text" : "password";

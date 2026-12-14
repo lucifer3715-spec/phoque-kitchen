@@ -88,6 +88,7 @@ async function sendRequest(path, options) {
   const res = await fetch(path, {
     method,
     headers,
+    signal: options.signal,
     keepalive: Boolean(options.keepalive),
     credentials: "same-origin",
     body: body !== null ? JSON.stringify(body) : undefined
@@ -214,6 +215,26 @@ export const api = {
       method: "POST",
       body: payload
     });
+  },
+  visionSettings(signal) {
+    return apiRequest("/api/vision/settings", { signal });
+  },
+  saveVisionSettings(settings, signal) {
+    return apiRequest("/api/vision/settings", {
+      method: settings ? "PUT" : "DELETE", body: settings || {}, signal
+    });
+  },
+  testVision(settings, signal) {
+    return apiRequest("/api/vision/test", { method: "POST", body: settings, signal });
+  },
+  recognizeFridgePhoto(mode, imageBase64, signal) {
+    return apiRequest("/api/fridge/recognize", { method: "POST", body: { mode, imageBase64 }, signal });
+  },
+  confirmFridgeScan(mode, hashes, rows) {
+    return apiRequest("/api/fridge/scans", { method: "POST", body: { mode, hashes, rows } });
+  },
+  undoFridgeScan(batch) {
+    return apiRequest(`/api/fridge/scans/${encodeURIComponent(batch)}/undo`, { method: "POST", body: {} });
   },
   createFridgeItemsBatch(items, options = {}) {
     return apiRequest("/api/fridge/items-batch", {

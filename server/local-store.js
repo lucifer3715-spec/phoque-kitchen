@@ -23,16 +23,12 @@ async function renameWithRetry(tmpPath, filePath, retries = 3) {
   }
 }
 
-async function writeFileAtomic(filePath, data) {
+async function writeFileAtomic(filePath, data, options = {}) {
   await ensureDir(path.dirname(filePath));
   const suffix = `${process.pid}.${Date.now()}_${Math.random().toString(36).slice(2, 6)}.tmp`;
   const tmpPath = `${filePath}.${suffix}`;
   try {
-    if (typeof data === "string") {
-      await fs.writeFile(tmpPath, data, "utf-8");
-    } else {
-      await fs.writeFile(tmpPath, data);
-    }
+    await fs.writeFile(tmpPath, data, options);
     await renameWithRetry(tmpPath, filePath);
   } catch (err) {
     await fs.unlink(tmpPath).catch(() => {});
@@ -207,7 +203,7 @@ export function createLocalStore(rootDir) {
           if (change.contentBase64 !== undefined) {
             await writeFileAtomic(target, Buffer.from(change.contentBase64, "base64"));
           } else if (change.contentUtf8 !== undefined) {
-            await writeFileAtomic(target, change.contentUtf8);
+            await writeFileAtomic(target, change.contentUtf8, change.private ? { mode: 0o600 } : {});
           }
           recordChange(change.path);
         }

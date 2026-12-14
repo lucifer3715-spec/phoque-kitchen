@@ -17,6 +17,7 @@ import {
   isValidEntityId,
   isValidImagePath
 } from "./store-shared.js";
+import { publicConfig, readScanPhoto, recognizePhoto, testVision, visionConfig } from "./vision.js";
 
 function jsonResponse(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
@@ -256,6 +257,51 @@ export async function handleApiRequest(context, injectedStore = null) {
         { ok: false, error: "当前是访客浏览模式，仅供查看菜谱与好物哦～" },
         403
       );
+    }
+
+    if (pathname === "/api/vision/settings" || pathname === "/api/vision/test") {
+      const saved = await store.readVisionSettings();
+      if (pathname === "/api/vision/settings" && method === "GET") {
+        return jsonResponse({ ok: true, settings: publicConfig(visionConfig(saved, env)) });
+      }
+      if (pathname === "/api/vision/settings" && method === "DELETE") {
+        await store.saveVisionSettings(null);
+        return jsonResponse({ ok: true, settings: publicConfig(visionConfig(null, env)) });
+      }
+      const input = await readJsonBody(request);
+      if (!input || typeof input !== "object") throw createHttpError("请检查识别配置");
+      const config = visionConfig(saved, env, input);
+      if (pathname === "/api/vision/settings" && method === "PUT") {
+        const { autoIn, autoOut } = config;
+        await store.saveVisionSettings(config.locked ? { autoIn, autoOut } : config);
+        return jsonResponse({ ok: true, settings: publicConfig(config) });
+      }
+      if (pathname === "/api/vision/test" && method === "POST") {
+        const description = await testVision(config, input, request.signal);
+        return jsonResponse({ ok: true, description });
+      }
+    }
+
+    if (method === "POST" && pathname === "/api/fridge/recognize") {
+      const photo = readScanPhoto(await readJsonBody(request));
+      const config = visionConfig(await store.readVisionSettings(), env);
+      const { fridge } = await store.getBootstrap(["fridge"]);
+      if (fridge.scans?.some((scan) => scan.mode === photo.mode && scan.hashes.includes(photo.hash))) {
+        throw createHttpError("最近已用这张图片记过账，请检查库存或换张图片", 409);
+      }
+      const result = await recognizePhoto(config, photo, request.signal);
+      const auto = photo.mode === "in" ? config.autoIn : config.autoOut;
+      return jsonResponse({ ok: true, ...result, hash: photo.hash, auto, fridge });
+    }
+
+    if (method === "POST" && pathname === "/api/fridge/scans") {
+      const result = await store.confirmFridgeScan((await readJsonBody(request)) || {});
+      return jsonResponse({ ok: true, ...result });
+    }
+
+    const undoScan = pathname.match(/^\/api\/fridge\/scans\/([a-f0-9-]+)\/undo$/);
+    if (method === "POST" && undoScan) {
+      return jsonResponse({ ok: true, ...await store.undoFridgeScan(undoScan[1]) });
     }
 
     if (method === "POST" && pathname === "/api/seed") {

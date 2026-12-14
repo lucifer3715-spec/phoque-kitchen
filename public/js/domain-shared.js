@@ -119,6 +119,7 @@ export function parseChineseOrArabicNumber(raw) {
 export function inferFoodGroup(name, prepType = "raw") {
   const s = String(name || "").trim().toLowerCase();
   if (!s) return prepType === "cooked" ? "cooked_dish" : "other";
+  if (/牛奶|牛乳/.test(s)) return "soy_dairy";
   if (/牛|猪|羊|排骨|五花|肥牛|里脊|肉末|肉糜|培根|火腿|香肠/.test(s)) {
     return "red_meat";
   }

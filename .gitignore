@@ -1,5 +1,6 @@
 .local-db/
 kitchen-data/
+.vision-settings.json
 .dev.vars
 .env
 .wrangler/

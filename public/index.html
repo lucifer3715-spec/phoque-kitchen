@@ -20,6 +20,7 @@
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
   <link rel="stylesheet" href="/css/styles.css" />
+  <link rel="stylesheet" href="/css/scan.css" />
 </head>
 <body>
   <!-- 密码解锁页 -->
@@ -398,31 +399,37 @@
       <!-- 冰箱屯粮管理 & 7/30/365天饮食账本（仅家庭权限可见） -->
       <section id="fridge-pane" class="fridge-pane family-only">
         <div class="sourcing-header-banner fridge-header-banner">
-          <div>
+          <div class="fridge-heading">
             <h2 class="panel-title"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-fridge"/></svg> 我们的冰箱</h2>
-            <p class="panel-sub">按存放时间提醒，取用前请检查食材状态。</p>
+            <button type="button" id="add-fridge-btn" class="btn btn-ghost btn-sm">＋ 手动添加</button>
           </div>
-          <div class="fridge-header-actions">
-            <div class="fridge-subtabs" role="tablist" aria-label="冰箱视图切换">
-              <button type="button" class="mini-pill-btn active" data-fridge-subtab="stock">现存食材</button>
-              <button type="button" class="mini-pill-btn" data-fridge-subtab="stats">饮食统计</button>
-            </div>
-            <button type="button" id="add-fridge-btn" class="btn btn-warm btn-sm">
-              + 放入食材
-            </button>
+          <div class="fridge-subtabs" role="group" aria-label="冰箱视图切换">
+            <button type="button" class="mini-pill-btn active" data-fridge-subtab="stock">现存食材</button>
+            <button type="button" class="mini-pill-btn" data-fridge-subtab="stats">饮食统计</button>
           </div>
         </div>
 
         <!-- 子视图 1：现存食材库存 -->
         <div id="fridge-stock-view">
+          <div class="scan-shortcuts">
+            <button type="button" data-scan="in">
+              <svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V3l3 2 4-2 4 2 3-2v18l-3-2-4 2-4-2zM9 9h6m-6 4h4"/></svg>
+              <span>清单入库<small>订单截图 · 小票</small></span>
+            </button>
+            <button type="button" data-scan="out">
+              <svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#scan-camera-icon"/></svg>
+              <span>拍照出库<small>识别包装标签</small></span>
+            </button>
+          </div>
           <div id="fridge-zone-summary" class="fridge-zone-summary"></div>
 
           <div class="search-toolbar">
             <div class="search-input-box">
-              <span class="search-icon">🔍</span>
+              <svg class="line-icon search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
               <input
                 id="fridge-search-input"
                 type="search"
+                aria-label="搜索冰箱食材和备注"
                 placeholder="搜冰箱里的食材、卤味或备忘…"
                 autocomplete="off"
               />
@@ -457,7 +464,7 @@
                   class="mini-pill-btn active"
                   title="按冷藏/冷冻/常温分组并支持折叠"
                 >
-                  🗂️ 按温区分组
+                  按温区
                 </button>
                 <button
                   type="button"
@@ -465,7 +472,7 @@
                   class="mini-pill-btn"
                   title="切换紧凑清单或大卡片视图"
                 >
-                  📋 紧凑视图
+                  紧凑
                 </button>
               </div>
             </div>
@@ -543,6 +550,7 @@
         <path id="nav-book" d="M12 6C9 4 5 4 2 5v15c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v15M6 9h2m8 0h2"/>
         <path id="nav-heart" d="M12 21C8 18 2 14 2 8.5 2 2 9 1 12 6c3-5 10-4 10 2.5C22 14 16 18 12 21Z"/>
         <path id="nav-fridge" d="M5 5q0-3 3-3h8q3 0 3 3v13q0 3-3 3H8q-3 0-3-3zM5 10h14M8 6v1m0 6v3m0 5v1m8-1v1"/>
+        <g id="scan-camera-icon"><path d="M3 7h4l2-3h6l2 3h4a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="4"/></g>
         <path id="nav-shop" d="M2 9h20l-2.5 10q-.4 1.5-2 1.5h-11q-1.6 0-2-1.5zM6 9l4-6m8 6-4-6m-5 10 .7 4m5.3-4-.7 4"/>
       </defs>
     </svg>
@@ -1093,7 +1101,7 @@
 
       <form id="cook-deduct-form" class="editor-form">
         <p class="muted-text" style="font-size:13.5px;">
-          阿咩豹在冰箱里找到了这道菜可能用到的在库食材，勾选后会自动记入饮食统计并更新剩余库存：
+          勾选这次要扣的食材。分包库存默认不勾选，已经拍照出库的不用再扣。
         </p>
         <div id="cook-deduct-list" class="cook-deduct-list"></div>
         <div class="editor-footer-actions">
@@ -1101,7 +1109,7 @@
             这次先不扣减
           </button>
           <button type="submit" id="cook-deduct-confirm-btn" class="btn btn-primary">
-            确认扣减并记入账本
+            确认扣减
           </button>
         </div>
       </form>
@@ -1200,26 +1208,31 @@
           <div class="settings-row">
             <div>
               <strong>👨‍🍳 主厨编辑模式</strong>
-              <p class="muted-text">开启后可以新增、修改、删除菜谱，以及编辑/删除好物渠道；平时关掉更防误触</p>
+              <p class="muted-text">编辑菜谱和买菜好物</p>
             </div>
             <button type="button" id="settings-chef-toggle" class="btn btn-ice btn-sm">切换</button>
           </div>
         </div>
 
-        <div class="settings-card">
+        <div class="settings-card family-only">
           <div class="settings-row">
             <div>
-              <strong>🏷️ 分类标签管理</strong>
-              <p class="muted-text">添加、重命名或清理不需要的分类标签</p>
+              <strong>📷 冰箱图片识别</strong>
+              <p class="muted-text">模型、密钥和自动出入库</p>
             </div>
+            <button type="button" class="btn btn-ice btn-sm" data-vision-open>配置识别</button>
           </div>
+        </div>
+
+        <details class="settings-card">
+          <summary><strong>🏷️ 分类标签管理</strong></summary>
           <div id="tag-manager-list" class="tag-manager-list"></div>
           <form id="tag-manager-add-form" class="tag-add-form">
             <input id="tag-emoji-input" type="text" maxlength="4" value="🍽️" class="emoji-input" aria-label="图标" />
             <input id="tag-name-input" type="text" maxlength="20" placeholder="新标签名称…" required />
             <button type="submit" class="btn btn-primary btn-sm">新增</button>
           </form>
-        </div>
+        </details>
 
         <div class="settings-card">
           <div class="settings-row">
@@ -1245,6 +1258,99 @@
         </div>
       </div>
     </div>
+  </div>
+
+  <div id="fridge-scan-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="scan-title">
+    <div class="modal-sheet scan-sheet">
+      <div class="modal-header-bar">
+        <h2 id="scan-title">清单入库</h2>
+        <button type="button" id="scan-compare" class="mini-pill-btn hidden" aria-expanded="false" aria-controls="scan-preview">对照图片</button>
+        <button type="button" class="modal-close-btn static-close" data-close-modal="fridge-scan-modal" aria-label="关闭">✕</button>
+      </div>
+      <div id="scan-preview" class="hidden">
+        <div id="scan-frame">
+          <button type="button" id="scan-zoom" aria-label="放大图片" aria-pressed="false">
+            <img id="scan-photo" alt="本次识别的图片" />
+          </button>
+        </div>
+        <div id="scan-photo-nav">
+          <button type="button" id="scan-prev" class="mini-link-btn">上一张</button>
+          <small id="scan-photo-index" aria-live="polite"></small>
+          <button type="button" id="scan-next" class="mini-link-btn">下一张</button>
+        </div>
+      </div>
+      <div class="scan-scroll" id="scan-scroll">
+        <div id="scan-picker">
+          <div class="scan-drop" id="scan-drop">
+            <svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#scan-camera-icon"/></svg>
+            <strong id="scan-prompt"></strong>
+            <p id="scan-hint"></p>
+            <input type="file" id="scan-camera" accept="image/*" capture="environment" hidden />
+            <input type="file" id="scan-files" accept="image/*" multiple hidden />
+            <div class="scan-choices">
+              <button type="button" id="scan-take" class="btn btn-primary">拍照</button>
+              <button type="button" id="scan-pick" class="btn btn-ice">从相册选择</button>
+            </div>
+            <small>最多 5 张，也可以粘贴或拖入图片</small>
+          </div>
+          <div class="scan-info">
+            <span id="scan-policy"></span>
+            <button type="button" class="mini-link-btn" data-vision-open>识别设置</button>
+          </div>
+          <p class="scan-privacy">图片压缩后发送给配置的模型，小厨房不保存图片。</p>
+        </div>
+        <div id="scan-loading" role="status" class="hidden"></div>
+        <div id="scan-review" class="hidden">
+          <p id="scan-intro"></p>
+          <div id="scan-rows"></div>
+          <button type="button" id="scan-add" class="mini-link-btn">＋ 补一项</button>
+          <p id="scan-excluded"></p>
+        </div>
+        <div id="scan-result" class="hidden" role="status">
+          <img src="/favicon.svg#seal" width="94" height="94" alt="" />
+          <h3 id="scan-done"></h3>
+          <p id="scan-summary"></p>
+          <button type="button" id="scan-undo" class="btn btn-ghost">撤销本次操作</button>
+        </div>
+      </div>
+      <p id="scan-error" role="alert" class="scan-message hidden"></p>
+      <div id="scan-actions" class="scan-foot hidden">
+        <button type="button" id="scan-reset" class="btn btn-ghost">重新选择</button>
+        <button type="button" id="scan-confirm" class="btn btn-primary">确认入库</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="vision-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="vision-title">
+    <form id="vision-form" class="modal-sheet scan-sheet" autocomplete="off">
+      <div class="modal-header-bar">
+        <h2 id="vision-title">冰箱图片识别</h2>
+        <button type="button" class="modal-close-btn static-close" data-close-modal="vision-modal" aria-label="关闭">✕</button>
+      </div>
+      <div class="scan-scroll">
+        <p id="vision-help"></p>
+        <fieldset id="vision-connection">
+          <label>接口地址
+            <input id="vision-url" type="url" required placeholder="https://你的接口地址/v1" maxlength="512" autocapitalize="off" spellcheck="false" />
+          </label>
+          <label>模型 ID
+            <input id="vision-model" required placeholder="deepseek/deepseek-flash" maxlength="150" autocapitalize="off" spellcheck="false" />
+          </label>
+          <label>API 密钥
+            <input id="vision-key" type="password" maxlength="1024" autocomplete="new-password" autocapitalize="off" spellcheck="false" />
+          </label>
+        </fieldset>
+        <label class="scan-option"><span>自动入库<small>每项都识别清楚时直接放入冰箱</small></span><input type="checkbox" id="vision-auto-in" /></label>
+        <label class="scan-option"><span>自动出库<small>仅限品名和规格匹配的独立包装</small></span><input type="checkbox" id="vision-auto-out" /></label>
+        <p>多张图片或有疑问时，先核对再确认。识别图不写入小厨房的库存、相册或备份。</p>
+        <button type="button" class="mini-link-btn danger" id="vision-remove">清除识别配置</button>
+      </div>
+      <p id="vision-status" role="status" class="scan-message hidden"></p>
+      <div class="scan-foot">
+        <button type="button" id="vision-test" class="btn btn-ice">测试连接</button>
+        <button type="submit" id="vision-save" class="btn btn-primary">保存设置</button>
+      </div>
+    </form>
   </div>
 
   <!-- 阿咩豹翻肚皮/吃饱庆祝浮层 -->

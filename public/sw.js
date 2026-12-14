@@ -1,4 +1,4 @@
-const SHELL_CACHE = "ameibao-shell-v10";
+const SHELL_CACHE = "ameibao-shell-v12";
 const IMAGE_CACHE = "ameibao-images-v2";
 const MAX_CACHED_IMAGES = 160;
 
@@ -7,10 +7,13 @@ const SHELL_ASSETS = [
   "/manifest.json",
   "/favicon.svg",
   "/css/styles.css",
+  "/css/scan.css",
   "/js/ameibao.js",
   "/js/api.js",
   "/js/menu.js",
   "/js/domain-shared.js",
+  "/js/scan-matching.js",
+  "/js/fridge-scan.js",
   "/js/parser.js",
   "/js/cooking-assistant.js",
   "/js/app.js",

@@ -191,9 +191,14 @@ const server = http.createServer(async (req, res) => {
       } else if (!headers.has("x-forwarded-for") && req.socket?.remoteAddress) {
         headers.set("x-forwarded-for", req.socket.remoteAddress);
       }
+      const controller = new AbortController();
+      res.once("close", () => {
+        if (!res.writableEnded) controller.abort();
+      });
       const webRequest = new Request(fullUrl, {
         method,
         headers,
+        signal: controller.signal,
         body: bodyBuf && bodyBuf.length > 0 ? bodyBuf : undefined
       });
 

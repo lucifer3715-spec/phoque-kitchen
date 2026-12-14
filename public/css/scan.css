@@ -1,0 +1,639 @@
+.fridge-heading,
+.scan-info,
+.scan-option,
+.scan-line,
+.scan-select,
+.scan-use,
+.scan-use label,
+.scan-remember {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.fridge-header-banner {
+  align-items: center;
+  padding: 0;
+  margin-bottom: 12px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+.fridge-heading {
+  flex: 1;
+  justify-content: flex-start;
+  gap: 18px;
+}
+
+.fridge-subtabs {
+  background: #f1ece1;
+  border: none;
+  gap: 1px;
+}
+
+.fridge-subtabs .mini-pill-btn {
+  border: 0;
+  background: transparent;
+  color: var(--text-sub);
+  min-height: 36px;
+  font-size: 14px;
+  padding: 5px 16px;
+}
+
+.fridge-subtabs .mini-pill-btn.active {
+  color: var(--apron-blue-hover);
+  background: var(--card-surface);
+  box-shadow: 0 2px 5px #4b402416;
+}
+
+.scan-shortcuts,
+.scan-choices,
+.scan-foot {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.scan-shortcuts {
+  margin-bottom: 12px;
+}
+
+.scan-shortcuts button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 15px 8px;
+  border-radius: var(--radius-md);
+  background: #dfedf4;
+  color: #265876;
+  border: 1px solid #cbdfea;
+  font-size: 16px;
+  font-weight: 750;
+  text-align: left;
+  cursor: pointer;
+  transition: transform .15s;
+}
+
+.scan-shortcuts button[data-scan="out"] {
+  color: #88491c;
+  background: #ffeed6;
+  border-color: #f5d9b7;
+}
+
+.scan-shortcuts button:active {
+  transform: scale(.98);
+}
+
+.scan-shortcuts .line-icon {
+  width: 34px;
+  height: 34px;
+  stroke-width: 1.6;
+}
+
+.scan-shortcuts small,
+.scan-option small {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.pack-count {
+  background: var(--sky-soft);
+  padding: 3px 7px;
+  border-radius: 9px;
+  font-weight: 700;
+  font-size: 12px;
+  color: var(--apron-blue-hover);
+}
+
+#fridge-scan-modal {
+  z-index: 101;
+}
+
+#vision-modal {
+  z-index: 102;
+}
+
+.modal-sheet.scan-sheet {
+  display: flex;
+  flex-direction: column;
+  padding: 0 0 env(safe-area-inset-bottom);
+  max-width: 580px;
+  overflow: hidden;
+}
+
+.scan-sheet .modal-header-bar {
+  padding: 15px 18px 10px;
+  margin: 0;
+}
+
+#scan-compare {
+  margin-left: auto;
+  min-height: 36px;
+}
+
+#scan-preview {
+  padding: 0 14px 8px;
+  flex-shrink: 0;
+}
+
+#scan-frame {
+  max-height: 26dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: 12px;
+}
+
+#scan-zoom,
+#scan-photo {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  cursor: zoom-in;
+}
+
+#scan-zoom[aria-pressed="true"] {
+  width: 200%;
+}
+
+#scan-zoom[aria-pressed="true"] img {
+  cursor: zoom-out;
+}
+
+#scan-photo-nav {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+#scan-photo-nav button:disabled {
+  opacity: .45;
+}
+
+.scan-scroll {
+  padding: 4px 18px 18px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.scan-sheet p,
+.scan-sheet small {
+  font-size: 13px;
+  color: var(--text-sub);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+
+.scan-foot {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  padding: 13px 18px 16px;
+  border-top: 1px solid var(--border-warm);
+  background: var(--card-surface);
+}
+
+.scan-sheet .btn {
+  min-height: 46px;
+  font-size: 15px;
+  padding-inline: 6px;
+}
+
+.scan-drop {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 22px 14px;
+  border: 1.5px dashed #8fb6ca;
+  border-radius: 18px;
+  background: #f3f9fb;
+  text-align: center;
+}
+
+.scan-drop .line-icon {
+  width: 44px;
+  height: 44px;
+  stroke-width: 1.45;
+  color: var(--apron-blue);
+}
+
+.scan-choices {
+  width: 100%;
+  max-width: 365px;
+  margin-top: 10px;
+}
+
+.scan-drop small,
+.scan-sheet .scan-privacy,
+.scan-option small {
+  font-size: 12px;
+  color: #58676c;
+}
+
+.scan-info {
+  font-size: 14px;
+  padding-top: 8px;
+}
+
+.scan-sheet .mini-link-btn,
+.scan-remember {
+  min-height: 42px;
+  font-size: 14px;
+  flex-shrink: 0;
+}
+
+.needs-config [data-vision-open] {
+  color: white;
+  background: var(--apron-blue);
+  border-radius: 24px;
+  padding-inline: 16px;
+  margin-block: 6px;
+}
+
+#scan-loading,
+#scan-result {
+  text-align: center;
+  padding: 22px 0;
+}
+
+#scan-loading::before {
+  content: "";
+  display: block;
+  width: 30px;
+  height: 30px;
+  margin: 0 auto 20px;
+  border: 4px solid #dcecf3;
+  border-top-color: var(--apron-blue);
+  border-radius: 50%;
+  animation: scan-spin .8s linear infinite;
+}
+
+@keyframes scan-spin {
+  to { transform: rotate(360deg); }
+}
+
+#scan-result h3 {
+  margin: 6px 0;
+}
+
+#scan-undo {
+  margin-top: 18px;
+  padding-inline: 18px;
+}
+
+.scan-sheet .scan-message {
+  padding: 10px 14px;
+  background: #fff0e3;
+  color: #9e3b23;
+  font-size: 14px;
+  max-height: 17dvh;
+  overflow: auto;
+}
+
+.scan-sheet .scan-message.success {
+  color: #276143;
+  background: var(--herb-sage-soft);
+}
+
+.scan-sheet input:not([type="checkbox"]),
+.scan-sheet select {
+  font-family: inherit;
+  font-size: 16px;
+  min-width: 0;
+  width: 100%;
+  padding: 8px 9px;
+  border: 1px solid #dcdad0;
+  border-radius: 10px;
+  min-height: 42px;
+  background: #fff;
+  color: var(--text-main);
+  text-overflow: ellipsis;
+}
+
+.scan-sheet input:focus,
+.scan-sheet select:focus {
+  outline: 2px solid #78a9c4;
+  outline-offset: 1px;
+}
+
+.scan-sheet input[type="checkbox"] {
+  flex-shrink: 0;
+  width: 21px;
+  height: 21px;
+  margin: 0;
+  accent-color: var(--apron-blue);
+}
+
+.scan-row {
+  margin-top: 9px;
+  padding: 0 12px;
+  background: #f9f5ec;
+  border-radius: 15px;
+  border: 1px solid #e8dbc6;
+}
+
+.scan-row.selected {
+  background: #f0f7fa;
+  border-color: #bfdae9;
+}
+
+.scan-row strong {
+  display: block;
+  margin-bottom: 3px;
+  font-size: 16px;
+  color: var(--text-main);
+  overflow-wrap: anywhere;
+}
+
+.scan-fields {
+  padding: 10px 0 12px;
+  border-top: 1px solid #6a747927;
+}
+
+.scan-fields > small {
+  display: block;
+  margin-bottom: 6px;
+}
+
+.scan-select {
+  flex: 1;
+  min-height: 70px;
+  padding-block: 10px;
+  font-size: 13px;
+  justify-content: flex-start;
+  color: var(--text-sub);
+  cursor: pointer;
+}
+
+.scan-select span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.scan-select em {
+  display: inline-block;
+  margin-top: 4px;
+  color: #93491a;
+  background: #fbe6c8;
+  border-radius: 8px;
+  font-size: 12px;
+  font-style: normal;
+  padding: 3px 6px;
+}
+
+.scan-spec {
+  display: grid;
+  grid-template-columns: minmax(100px, 1.6fr) minmax(52px, .8fr) repeat(2, minmax(80px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.scan-spec label,
+#vision-connection label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-sub);
+}
+
+.scan-use {
+  padding-top: 8px;
+  font-size: 13px;
+  color: var(--apron-blue-hover);
+}
+
+.scan-use label {
+  flex-shrink: 0;
+}
+
+.scan-use input[data-field="amount"] {
+  width: 105px;
+}
+
+.scan-remember {
+  font-size: 13px;
+  justify-content: flex-start;
+  margin-bottom: -6px;
+}
+
+#vision-connection {
+  display: grid;
+  gap: 11px;
+  margin: 12px 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.scan-option {
+  padding: 12px 0;
+  border-top: 1px solid var(--border-warm);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.settings-body summary {
+  cursor: pointer;
+}
+
+.settings-body .muted-text {
+  line-height: 1.55;
+  margin: 4px 0 0;
+}
+
+.tag-add-form input {
+  min-width: 0;
+}
+
+@media (max-width: 1019px) {
+  .app-shell:not([data-pane="catalog"]) .header-ameibao {
+    width: 65px;
+    height: 65px;
+  }
+  .app-shell:not([data-pane="catalog"]) .ameibao-peek-trigger {
+    margin-bottom: -14px;
+  }
+  .app-shell:not([data-pane="catalog"]) .speech-bubble {
+    font-size: 12px;
+    padding: 7px 12px;
+  }
+  .bottom-nav-item {
+    min-height: 50px;
+    touch-action: manipulation;
+  }
+  .nav-badge {
+    left: calc(50% + 7px);
+    right: auto;
+    width: max-content;
+  }
+  .modal-sheet {
+    overscroll-behavior: contain;
+  }
+  .modal-close-btn {
+    width: 40px;
+    height: 40px;
+    flex-shrink: 0;
+  }
+  .fridge-compact-actions {
+    flex: 1 1 auto;
+    gap: 7px;
+  }
+  .fridge-compact-actions button,
+  .sourcing-card-actions button,
+  .settings-body .btn,
+  .fridge-log-actions button,
+  .pantry-header-actions button {
+    min-height: 36px;
+  }
+  .fridge-compact-actions .icon-mini-btn {
+    width: 36px;
+  }
+  .fridge-compact-actions .danger {
+    margin-left: auto;
+  }
+  .fridge-pane .filter-right-meta button,
+  .filter-meta-row .mini-pill-btn {
+    min-height: 32px;
+  }
+  .fridge-log-row,
+  .fridge-compact-name,
+  .sourcing-card-title,
+  .recipe-card-title,
+  .fridge-log-main {
+    overflow-wrap: anywhere;
+  }
+  .fridge-log-actions {
+    flex-wrap: wrap;
+  }
+  .settings-btn-grid .btn {
+    white-space: normal;
+    padding-inline: 6px;
+  }
+}
+
+@media (max-width: 600px) {
+  .fridge-heading {
+    display: contents;
+  }
+  .fridge-heading .panel-title {
+    display: none;
+  }
+  #add-fridge-btn {
+    order: 1;
+    font-size: 13px;
+    min-height: 38px;
+  }
+  .fridge-header-banner {
+    gap: 5px;
+    margin-bottom: 9px;
+  }
+  .fridge-subtabs .mini-pill-btn {
+    padding: 4px 12px;
+  }
+  .scan-shortcuts {
+    gap: 8px;
+    margin-bottom: 9px;
+  }
+  .scan-shortcuts button {
+    gap: 9px;
+    padding-block: 12px;
+  }
+  .scan-shortcuts .line-icon {
+    width: 26px;
+    height: 26px;
+  }
+  .scan-shortcuts small {
+    font-size: 11.5px;
+  }
+  .fridge-zone-summary {
+    margin-bottom: 9px;
+  }
+  .fridge-zone-section-header {
+    min-height: 44px;
+  }
+  .fridge-compact-row {
+    gap: 8px;
+    padding: 10px;
+  }
+  .fridge-compact-main {
+    flex-basis: 100%;
+  }
+  .fridge-compact-actions {
+    flex-basis: 100%;
+  }
+  .scan-scroll {
+    padding-inline: 14px;
+  }
+  .scan-sheet .modal-header-bar,
+  .scan-foot {
+    padding-inline: 14px;
+  }
+  .settings-sheet,
+  .settings-card {
+    padding-inline: 12px;
+  }
+  .settings-body {
+    gap: 10px;
+  }
+  .settings-row {
+    gap: 6px;
+  }
+  .settings-row .btn {
+    padding-inline: 10px;
+  }
+}
+
+@media (max-width: 445px) {
+  .scan-spec {
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 365px) {
+  .fridge-subtabs .mini-pill-btn,
+  #add-fridge-btn {
+    font-size: 13px;
+    padding-inline: 9px;
+  }
+  .fridge-compact-actions {
+    gap: 4px;
+  }
+  .fridge-compact-actions .btn,
+  .fridge-compact-actions .mini-pill-btn {
+    padding-inline: 6px;
+  }
+  .scan-shortcuts button {
+    font-size: 15px;
+    gap: 6px;
+  }
+  .scan-shortcuts small {
+    font-size: 11px;
+  }
+  .scan-foot .btn {
+    font-size: 14px;
+  }
+  .settings-body .muted-text {
+    font-size: 12px;
+  }
+}
+
+@media (max-width: 1019px) and (max-height: 700px) {
+  .app-shell:not([data-pane="catalog"]) .ameibao-island-nest {
+    display: none;
+  }
+  .app-shell:not([data-pane="catalog"]) .island-sky-inner {
+    padding-bottom: 16px;
+  }
+  .fridge-zone-section {
+    padding-block: 4px 9px;
+  }
+  .fridge-zone-section .fridge-zone-section-body {
+    margin-top: 3px;
+  }
+}

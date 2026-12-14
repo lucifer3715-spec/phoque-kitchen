@@ -1,4 +1,5 @@
 import { bytesToBase64 } from "./auth.js";
+import { createHash, randomUUID } from "node:crypto";
 import {
   CHINESE_NUM_MAP,
   FOOD_GROUPS,
@@ -94,9 +95,7 @@ export function generateFridgeItemId() {
 }
 
 export function generateFridgeLogId() {
-  const ts = Date.now().toString(36);
-  const rand = Math.random().toString(36).slice(2, 6);
-  return `flog_${ts}_${rand}`;
+  return `flog_${randomUUID()}`;
 }
 
 export function normalizeFridgeItem(raw, now = new Date().toISOString()) {
@@ -113,6 +112,7 @@ export function normalizeFridgeItem(raw, now = new Date().toISOString()) {
       ? raw.grams
       : raw.weightText;
   const grams = parseWeightToGrams(weightSource);
+  const packGrams = parseWeightToGrams(raw.packGrams);
   const storedMs = Date.parse(raw.storedAt || "");
   const storedAt = Number.isFinite(storedMs) ? new Date(storedMs).toISOString() : now;
   const parsedFresh = Number(raw.freshDays);
@@ -129,6 +129,8 @@ export function normalizeFridgeItem(raw, now = new Date().toISOString()) {
     foodGroup,
     grams,
     quantityNote: String(raw.quantityNote || "").trim().slice(0, 30),
+    ...(isValidEntityId(raw.packBatch) ? { packBatch: raw.packBatch } : {}),
+    ...(isValidEntityId(raw.packBatch) && grams && packGrams > grams ? { packGrams } : {}),
     storedAt,
     freshDays,
     note: String(raw.note || "").trim().slice(0, 200),
@@ -160,6 +162,10 @@ export function normalizeFridgeLog(raw, now = new Date().toISOString()) {
     action,
     grams,
     quantityNote: String(raw.quantityNote || "").trim().slice(0, 30),
+    ...(isValidEntityId(raw.packBatch) ? {
+      packBatch: raw.packBatch, packGrams: parseWeightToGrams(raw.packGrams),
+      note: String(raw.note || "").slice(0, 200), freshDays: raw.freshDays
+    } : {}),
     storedAt: Number.isFinite(storedMs) ? new Date(storedMs).toISOString() : now,
     actedAt: Number.isFinite(actedMs) ? new Date(actedMs).toISOString() : now,
     recipeTitle: String(raw.recipeTitle || "").trim().slice(0, 60)
@@ -217,6 +223,19 @@ export function normalizeFridge(raw) {
   return {
     version: 2,
     updatedAt: raw.updatedAt || base.updatedAt,
+    ...(Array.isArray(raw.scans) ? {
+      scans: raw.scans.filter((scan) =>
+        ["in", "out"].includes(scan?.mode) && Array.isArray(scan.hashes) &&
+        scan.hashes.length <= 5 && scan.hashes.every(isScanHash) &&
+        typeof scan.at === "string" && Date.parse(scan.at) > Date.now() - 30 * 86400000
+      ).slice(-80).map(({ mode, hashes, at }) => ({ mode, hashes, at }))
+    } : {}),
+    ...(Array.isArray(raw.labelAliases) ? {
+      labelAliases: raw.labelAliases.filter((pair) => typeof pair?.label === "string" &&
+        typeof pair?.name === "string").slice(-100).map(({ label, name }) => ({
+        label: label.slice(0, 50), name: name.slice(0, 50)
+      }))
+    } : {}),
     items
   };
 }
@@ -815,6 +834,7 @@ function applyFridgeConsumption(fridge, payload, now) {
 
   let consumedGrams;
   if (!clearAll && reqGrams !== null && item.grams !== null && reqGrams < item.grams) {
+    if (item.packBatch) item.packGrams ??= item.grams;
     item.grams = Math.round((item.grams - reqGrams) * 10) / 10;
     item.updatedAt = now;
     consumedGrams = reqGrams;
@@ -832,6 +852,9 @@ function applyFridgeConsumption(fridge, payload, now) {
     zone: item.zone,
     action,
     grams: consumedGrams,
+    ...(item.packBatch ? {
+      packBatch: item.packBatch, packGrams: item.packGrams, note: item.note, freshDays: item.freshDays
+    } : {}),
     quantityNote:
       String(payload?.quantityNote || "").trim().slice(0, 30) || item.quantityNote,
     storedAt: item.storedAt,
@@ -841,9 +864,77 @@ function applyFridgeConsumption(fridge, payload, now) {
   return { item, log };
 }
 
+function isScanHash(value) {
+  return typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+}
+
+function mergeScanMetadata(fridge, incoming) {
+  if (incoming.labelAliases?.length) {
+    const pairs = [...(fridge.labelAliases || []), ...incoming.labelAliases];
+    const byLabel = new Map(pairs.map((pair) => [pair.label, pair]));
+    fridge.labelAliases = [...byLabel.values()].slice(-100);
+  }
+  if (incoming.scans?.length) {
+    const scans = [...(fridge.scans || []), ...incoming.scans];
+    const unique = new Map(scans.map((scan) => [JSON.stringify(scan), scan]));
+    fridge.scans = [...unique.values()].sort((left, right) => left.at.localeCompare(right.at)).slice(-80);
+  }
+}
+
+function fridgeDigest(serialized) {
+  return createHash("sha256").update(serialized).digest("hex");
+}
+
+function addScannedPackages(fridge, rows, batch, now) {
+  const added = [];
+  for (const row of rows) {
+    if (typeof row?.name !== "string" || !row.name.trim() || row.name.length > 50 ||
+        !["chiller", "freezer", "pantry"].includes(row.zone) ||
+        !Number.isInteger(row.count) || row.count < 1 || row.count + added.length > 50 ||
+        (row.grams != null && (!Number.isFinite(row.grams) || !parseWeightToGrams(row.grams) || row.grams > 100000))) {
+      throw createHttpError("请核对名称、温区、每包重量和包数，一次最多放入 50 包");
+    }
+    for (let index = 0; index < row.count; index++) {
+      added.push(normalizeFridgeItem({
+        id: `frg_${randomUUID()}`, name: row.name, zone: row.zone, grams: row.grams,
+        quantityNote: row.quantityNote, prepType: row.prepType, note: row.note, packBatch: batch
+      }, now));
+    }
+  }
+  fridge.items.unshift(...added);
+  return added.length;
+}
+
+function consumeScannedPackages(fridge, rows, now) {
+  const logs = [];
+  const used = new Set();
+  for (const row of rows) {
+    const item = fridge.items.find((entry) => entry.id === row?.id);
+    if (!item || used.has(item.id) || item.updatedAt !== row.updatedAt) {
+      throw createHttpError("库存已变动或选中了重复的包装，请刷新后重新核对", 409);
+    }
+    used.add(item.id);
+    if (row.clearAll !== true && (!Number.isFinite(row.grams) || !parseWeightToGrams(row.grams) ||
+        !item.grams || row.grams > item.grams)) {
+      throw createHttpError("本次用量必须大于零且不能超过库存");
+    }
+    const { log } = applyFridgeConsumption(fridge, {
+      id: item.id, clearAll: row.clearAll === true, grams: row.clearAll ? null : row.grams, action: "eat"
+    }, now);
+    logs.push(log);
+    const label = typeof row.rememberLabel === "string" ? row.rememberLabel.trim().slice(0, 50) : "";
+    if (label && label !== item.name) {
+      const aliases = (fridge.labelAliases || []).filter((pair) => pair.label !== label);
+      fridge.labelAliases = [...aliases, { label, name: item.name }].slice(-100);
+    }
+  }
+  return logs;
+}
+
 export function createKitchenStore(driver) {
   let migrationChecked = false;
   let migrationPromise = null;
+  let lastScan = null;
 
   async function ensureFridgeMigrated(force = false) {
     if (migrationChecked && !force) return;
@@ -933,6 +1024,18 @@ export function createKitchenStore(driver) {
     mode: driver.mode,
 
     getVersions: driver.getVersions,
+
+    readVisionSettings() {
+      return driver.readJson(".vision-settings.json");
+    },
+
+    saveVisionSettings(settings) {
+      return driver.transact("保存图片识别配置", async () => ({
+        changes: [settings ? {
+          path: ".vision-settings.json", contentUtf8: JSON.stringify(settings), private: true
+        } : { path: ".vision-settings.json", delete: true }]
+      }));
+    },
 
     async getBootstrap(keys = ["index", "wishlist", "sourcing", "fridge"]) {
       if (keys.includes("fridge")) await ensureFridgeMigrated();
@@ -1346,6 +1449,8 @@ export function createKitchenStore(driver) {
           let item = normalizeFridgeItem(
             {
               ...input,
+              packBatch: existing?.packBatch,
+              packGrams: existing?.packGrams,
               id: existing ? existing.id : generateFridgeItemId(),
               createdAt: existing ? existing.createdAt : now,
               updatedAt: now
@@ -1362,7 +1467,7 @@ export function createKitchenStore(driver) {
               input?.mergeIntoId && isValidEntityId(input.mergeIntoId)
                 ? fridge.items.find((x) => x.id === input.mergeIntoId)
                 : null;
-            if (mergeTarget) {
+            if (mergeTarget && !mergeTarget.packBatch) {
               item = mergeFridgeItemFields(mergeTarget, item, now);
               merged = true;
             } else {
@@ -1408,6 +1513,7 @@ export function createKitchenStore(driver) {
           const item = normalizeFridgeItem(
             {
               ...rawInput,
+              packBatch: undefined,
               id: generateFridgeItemId(),
               createdAt: now,
               updatedAt: now
@@ -1421,6 +1527,7 @@ export function createKitchenStore(driver) {
             const existing =
               fridge.items.find(
                 (x) =>
+                  !x.packBatch &&
                   x.zone === item.zone &&
                   x.prepType === item.prepType &&
                   canonicalizeIngredientName(x.name) === itemCanon
@@ -1467,6 +1574,58 @@ export function createKitchenStore(driver) {
             fridge
           }
         };
+      });
+    },
+
+    async confirmFridgeScan({ mode, hashes, rows }) {
+      if (!["in", "out"].includes(mode) || !Array.isArray(rows) || !rows.length || rows.length > 50 ||
+          !Array.isArray(hashes) || !hashes.length || hashes.length > 5 || !hashes.every(isScanHash) ||
+          new Set(hashes).size !== hashes.length) {
+        throw createHttpError("请核对识别清单，每次最多 5 张图片、50 项");
+      }
+      await ensureFridgeMigrated();
+      return driver.transact("确认拍照出入库", async (tx) => {
+        const fridge = normalizeFridge(await tx.readJson("data/fridge.json"));
+        if (fridge.scans?.some((scan) => scan.mode === mode && scan.hashes.some((hash) => hashes.includes(hash)))) {
+          throw createHttpError("这张图片已经记过账了，未重复处理。请刷新库存查看", 409);
+        }
+        const before = JSON.stringify(fridge);
+        const now = new Date().toISOString();
+        const batch = randomUUID();
+        const logs = mode === "out" ? consumeScannedPackages(fridge, rows, now) : [];
+        const count = mode === "in" ? addScannedPackages(fridge, rows, batch, now) : logs.length;
+        const changes = logs.length ? await appendLogsByYear(tx, logs, now) : [];
+        fridge.scans = [...(fridge.scans || []), { mode, at: now, hashes }].slice(-80);
+        fridge.updatedAt = now;
+        const after = JSON.stringify(fridge, null, 2);
+        changes.push({ path: "data/fridge.json", contentUtf8: after });
+        lastScan = { batch, before, digest: fridgeDigest(after), logIds: logs.map((log) => log.id), ledger: changes[0].path };
+        return { changes, responseData: { fridge, count, batch } };
+      });
+    },
+
+    async undoFridgeScan(batch) {
+      return driver.transact("撤销本次拍照出入库", async (tx) => {
+        const receipt = lastScan;
+        const current = await tx.readJson("data/fridge.json");
+        if (!receipt || !current || batch !== receipt.batch ||
+            fridgeDigest(JSON.stringify(current, null, 2)) !== receipt.digest) {
+          throw createHttpError("库存已更新或服务已重启，请在库存或流水中逐项调整", 409);
+        }
+        const changes = [];
+        if (receipt.logIds.length) {
+          const ledger = await tx.readJson(receipt.ledger);
+          if (!receipt.logIds.every((id) => ledger?.logs?.some((log) => log.id === id))) {
+            throw createHttpError("流水已经变动，请到饮食统计逐笔核对", 409);
+          }
+          ledger.logs = ledger.logs.filter((log) => !receipt.logIds.includes(log.id));
+          ledger.updatedAt = new Date().toISOString();
+          changes.push({ path: receipt.ledger, contentUtf8: JSON.stringify(ledger, null, 2) });
+        }
+        const fridge = JSON.parse(receipt.before);
+        fridge.updatedAt = new Date().toISOString();
+        changes.push({ path: "data/fridge.json", contentUtf8: JSON.stringify(fridge, null, 2) });
+        return { changes, responseData: { fridge } };
       });
     },
 
@@ -1686,6 +1845,7 @@ export function createKitchenStore(driver) {
           if (Number.isFinite(foundLog.grams) && foundLog.grams > 0) {
             existingItem.grams =
               Math.round(((existingItem.grams || 0) + foundLog.grams) * 10) / 10;
+            if (existingItem.grams >= existingItem.packGrams) delete existingItem.packGrams;
           }
           existingItem.updatedAt = now;
         } else {
@@ -1698,6 +1858,10 @@ export function createKitchenStore(driver) {
               foodGroup: foundLog.foodGroup,
               grams: foundLog.grams,
               quantityNote: foundLog.quantityNote,
+              packBatch: foundLog.packBatch,
+              packGrams: foundLog.packGrams,
+              note: foundLog.note,
+              freshDays: foundLog.freshDays,
               storedAt: foundLog.storedAt,
               createdAt: now,
               updatedAt: now
@@ -2248,6 +2412,7 @@ export function createKitchenStore(driver) {
             }
           } else if (hasIncomingFridge) {
             nextFridge = normalizeFridge(currentFridge);
+            mergeScanMetadata(nextFridge, incomingFridge);
             for (const fItem of incomingFridge.items) {
               const idx = nextFridge.items.findIndex((x) => x.id === fItem.id);
               if (idx >= 0) {
