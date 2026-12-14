@@ -37,13 +37,110 @@ function testLabel() {
   return { expectedGrams, imageBase64: canvas.toDataURL("image/png").split(",")[1] };
 }
 
+function bindModelPicker(model) {
+  const panel = byId("vision-models");
+  const title = byId("vision-list-title");
+  const filter = byId("vision-filter");
+  const options = byId("vision-options");
+  const fetchButton = byId("vision-fetch");
+  let models = [];
+
+  function searchText(value) {
+    return value.toLowerCase().replace(/[\s._/-]+/g, "").replace(/v(?=\d)/g, "");
+  }
+
+  function render() {
+    const selected = models.find((entry) => entry.id === model.value.trim());
+    title.textContent = selected ? `${selected.name} · 共 ${models.length} 个模型` : `从 ${models.length} 个模型中选择`;
+    const terms = filter.value.trim().split(/\s+/).map(searchText);
+    const matches = models.filter((entry) => {
+      const text = `${searchText(entry.name)} ${searchText(entry.id)}`;
+      return terms.every((term) => text.includes(term));
+    });
+    const rows = matches.slice(0, 100).map((entry) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.disabled = model.disabled;
+      button.setAttribute("aria-pressed", String(entry === selected));
+      const name = document.createElement("span");
+      name.textContent = entry.name;
+      if (entry.name !== entry.id) {
+        const id = document.createElement("small");
+        id.textContent = entry.id;
+        name.append(id);
+      }
+      const badge = document.createElement("span");
+      badge.textContent = entry.image === true ? "支持图片" : entry.image === false ? "不支持图片" : "待测试";
+      badge.className = entry.image === true ? "vision-image" : "";
+      button.append(name, badge);
+      button.addEventListener("click", () => {
+        model.value = entry.id;
+        panel.open = false;
+        filter.value = "";
+        model.dispatchEvent(new Event("input", { bubbles: true }));
+        title.focus();
+      });
+      return button;
+    });
+    options.replaceChildren(...rows);
+    options.scrollTop = 0;
+    byId("vision-count").textContent = !matches.length ? "没有匹配的模型，可以直接填写模型 ID" :
+      matches.length > rows.length ? `匹配 ${matches.length} 个，显示前 ${rows.length} 个，请输入关键词筛选` :
+        `匹配 ${matches.length} 个。图片能力由接口标注，可用「测试连接」验证。`;
+  }
+
+  function setModels(entries = []) {
+    models = entries;
+    filter.value = "";
+    fetchButton.textContent = models.length ? "刷新模型" : "拉取模型";
+    visible("vision-models", Boolean(models.length));
+    panel.open = Boolean(models.length);
+    if (!models.length) {
+      options.replaceChildren();
+      title.textContent = "";
+      return;
+    }
+    render();
+    panel.scrollIntoView({ block: "nearest" });
+  }
+
+  filter.addEventListener("input", render);
+  filter.addEventListener("keydown", (event) => {
+    if (event.isComposing) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      options.querySelector("button:only-child")?.click();
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      panel.open = false;
+      title.focus();
+    }
+  });
+  model.addEventListener("input", () => {
+    if (models.length) render();
+  });
+  return setModels;
+}
+
 function bindVisionSettings({ openModal, closeModal, showToast, onChange }) {
   const form = byId("vision-form");
   const url = byId("vision-url");
   const model = byId("vision-model");
   const key = byId("vision-key");
+  const fetchButton = byId("vision-fetch");
+  const closeButton = form.querySelector("[data-close-modal]");
+  const scroll = form.querySelector(".scan-scroll");
+  const setModels = bindModelPicker(model);
   let controller;
   let settings;
+
+  function changed() {
+    return settings && (url.value.trim() !== settings.baseUrl || model.value.trim() !== settings.model ||
+      Boolean(key.value.trim()) || byId("vision-auto-in").checked !== settings.autoIn ||
+      byId("vision-auto-out").checked !== settings.autoOut);
+  }
 
   function fill(config) {
     settings = config;
@@ -51,28 +148,38 @@ function bindVisionSettings({ openModal, closeModal, showToast, onChange }) {
     model.value = config.model;
     key.value = "";
     key.placeholder = config.configured ? "已保存，留空沿用原密钥" : "仅保存在厨房服务器";
-    byId("vision-connection").disabled = config.locked;
+    byId("vision-connection").disabled = false;
+    url.disabled = key.disabled = config.locked;
+    model.disabled = config.modelLocked;
     byId("vision-auto-in").checked = config.autoIn;
     byId("vision-auto-out").checked = config.autoOut;
     visible("vision-remove", config.configured && !config.locked);
-    byId("vision-help").textContent = config.locked
-      ? "连接信息由服务器环境变量管理。这里可以调整自动处理方式。"
-      : "使用支持图片的 Chat Completions 接口。地址需从厨房服务器可访问，127.0.0.1 指服务器本机。";
+    byId("vision-help").textContent = config.modelLocked ? "连接和模型由服务器环境变量指定。可查看模型列表和调整自动处理方式。" :
+      config.locked ? "地址和密钥由服务器提供，可以拉取模型或手动填写模型 ID。" :
+      "输入地址和密钥后即可拉取模型。请选择支持图片的模型，127.0.0.1 指厨房服务器本机。";
   }
 
   async function run(action) {
     const signal = controller.signal;
-    const busy = [byId("vision-test"), byId("vision-save"), byId("vision-remove")];
+    const busy = [byId("vision-test"), byId("vision-save"), byId("vision-remove"), fetchButton];
     busy.forEach((button) => { button.disabled = true; });
+    closeButton.disabled = action === "save" || action === "remove";
+    scroll.inert = true;
     const payload = {
       baseUrl: url.value.trim(), model: model.value.trim(), apiKey: key.value.trim(),
       autoIn: byId("vision-auto-in").checked, autoOut: byId("vision-auto-out").checked
     };
-    message("vision-status", action === "test" ? "正在用随机生成的重量标签测试识别…" : "", true);
+    message("vision-status", action === "test" ? "正在用随机生成的重量标签测试识别…" :
+      action === "models" ? "正在拉取模型…" : "", true);
     try {
       if (action === "load") {
         const result = await api.visionSettings(signal);
         if (!signal.aborted) fill(result.settings);
+      } else if (action === "models") {
+        const result = await api.visionModels(payload, signal);
+        if (signal.aborted) return;
+        message("vision-status");
+        setModels(result.models);
       } else if (action === "test") {
         const result = await api.testVision({ ...payload, ...testLabel() }, signal);
         if (!signal.aborted) message("vision-status", `连接成功，${result.description}`, true);
@@ -88,24 +195,34 @@ function bindVisionSettings({ openModal, closeModal, showToast, onChange }) {
     } catch (error) {
       if (!signal.aborted) message("vision-status", errorText(error));
     } finally {
-      if (!signal.aborted || controller?.signal === signal) {
-        busy.forEach((button) => { button.disabled = false; });
+      if (controller?.signal === signal) {
+        busy.forEach((button) => { button.disabled = !settings; });
+        closeButton.disabled = false;
+        scroll.inert = false;
       }
     }
   }
 
   for (const button of document.querySelectorAll("[data-vision-open]")) {
     button.addEventListener("click", () => {
+      if (!byId("vision-modal").classList.contains("hidden")) return;
       controller = new AbortController();
       openModal("vision-modal");
-      form.querySelector(".scan-scroll").scrollTop = 0;
+      scroll.scrollTop = 0;
       byId("vision-connection").disabled = true;
+      visible("vision-remove", false);
+      closeButton.focus({ preventScroll: true });
       run("load");
     });
   }
   url.addEventListener("input", () => {
+    setModels();
     key.placeholder = settings?.configured && settings.baseUrl === url.value.trim()
       ? "已保存，留空沿用原密钥" : "更换接口地址需重新输入密钥";
+  });
+  key.addEventListener("input", () => setModels());
+  fetchButton.addEventListener("click", () => {
+    if (url.reportValidity()) run("models");
   });
   form.addEventListener("input", () => message("vision-status"));
   form.addEventListener("submit", (event) => {
@@ -118,12 +235,18 @@ function bindVisionSettings({ openModal, closeModal, showToast, onChange }) {
   byId("vision-remove").addEventListener("click", () => {
     if (window.confirm("清除服务器保存的接口地址、模型和密钥？现有库存不受影响。")) run("remove");
   });
-  return () => {
-    controller?.abort();
-    form.reset();
-    key.value = "";
-    settings = null;
-    message("vision-status");
+  return {
+    canClose() {
+      return !closeButton.disabled && (!changed() || window.confirm("识别设置还没有保存，确定放弃修改吗？"));
+    },
+    reset() {
+      controller?.abort();
+      form.reset();
+      setModels();
+      key.value = "";
+      settings = null;
+      message("vision-status");
+    }
   };
 }
 
@@ -191,7 +314,11 @@ export function bindFridgeScanner({ openModal, closeModal, showToast, escapeHtml
     byId("scan-picker").classList.toggle("needs-config", Boolean(config && !ready));
     message("scan-error");
   }
-  const resetSettings = bindVisionSettings({ openModal, closeModal, showToast, onChange: enablePicker });
+  const vision = bindVisionSettings({ openModal, closeModal, showToast, onChange: enablePicker });
+
+  function canLeaveScan() {
+    return !saving && (session?.stage !== "review" || window.confirm("这批识别结果还没有记账，确定放弃吗？"));
+  }
 
   function stage(name) {
     session.stage = name;
@@ -543,13 +670,15 @@ export function bindFridgeScanner({ openModal, closeModal, showToast, escapeHtml
       recognize(images);
     }
   });
-  reset.addEventListener("click", () => start(session.mode));
+  reset.addEventListener("click", () => {
+    if (canLeaveScan()) start(session.mode);
+  });
   confirm.addEventListener("click", submit);
   return {
-    canClose: () => !saving,
+    canClose: (id) => id === "vision-modal" ? vision.canClose() : canLeaveScan(),
     close(id) {
       if (id === modal.id) dispose();
-      if (id === "vision-modal") resetSettings();
+      if (id === "vision-modal") vision.reset();
     }
   };
 }

@@ -17,7 +17,7 @@ import {
   isValidEntityId,
   isValidImagePath
 } from "./store-shared.js";
-import { publicConfig, readScanPhoto, recognizePhoto, testVision, visionConfig } from "./vision.js";
+import { listVisionModels, publicConfig, readScanPhoto, recognizePhoto, testVision, visionConfig } from "./vision.js";
 
 function jsonResponse(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
@@ -259,7 +259,7 @@ export async function handleApiRequest(context, injectedStore = null) {
       );
     }
 
-    if (pathname === "/api/vision/settings" || pathname === "/api/vision/test") {
+    if (pathname === "/api/vision/settings" || pathname === "/api/vision/test" || pathname === "/api/vision/models") {
       const saved = await store.readVisionSettings();
       if (pathname === "/api/vision/settings" && method === "GET") {
         return jsonResponse({ ok: true, settings: publicConfig(visionConfig(saved, env)) });
@@ -269,11 +269,16 @@ export async function handleApiRequest(context, injectedStore = null) {
         return jsonResponse({ ok: true, settings: publicConfig(visionConfig(null, env)) });
       }
       const input = await readJsonBody(request);
-      if (!input || typeof input !== "object") throw createHttpError("请检查识别配置");
+      if (!input || typeof input !== "object" || Array.isArray(input)) throw createHttpError("请检查识别配置");
+      if (pathname === "/api/vision/models" && method === "POST") {
+        const connection = visionConfig(saved, env, input, { requireModel: false });
+        const models = await listVisionModels(connection, request.signal);
+        return jsonResponse({ ok: true, models });
+      }
       const config = visionConfig(saved, env, input);
       if (pathname === "/api/vision/settings" && method === "PUT") {
-        const { autoIn, autoOut } = config;
-        await store.saveVisionSettings(config.locked ? { autoIn, autoOut } : config);
+        const { autoIn, autoOut, model, modelLocked } = config;
+        await store.saveVisionSettings(config.locked ? { autoIn, autoOut, ...(!modelLocked ? { model } : {}) } : config);
         return jsonResponse({ ok: true, settings: publicConfig(config) });
       }
       if (pathname === "/api/vision/test" && method === "POST") {

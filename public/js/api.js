@@ -219,6 +219,9 @@ export const api = {
   visionSettings(signal) {
     return apiRequest("/api/vision/settings", { signal });
   },
+  visionModels({ baseUrl, apiKey }, signal) {
+    return apiRequest("/api/vision/models", { method: "POST", body: { baseUrl, apiKey }, signal });
+  },
   saveVisionSettings(settings, signal) {
     return apiRequest("/api/vision/settings", {
       method: settings ? "PUT" : "DELETE", body: settings || {}, signal

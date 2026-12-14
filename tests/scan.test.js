@@ -50,7 +50,7 @@ test("识别配置只供家庭使用，密钥不会回显、随备份导出或�
   const config = { baseUrl: "http://127.0.0.1:3425/v1/", apiKey: key, model: "local-model", autoOut: true };
   for (const [endpoint, method] of [
     ["vision/settings", "GET"], ["vision/settings", "PUT"], ["vision/settings", "DELETE"],
-    ["vision/test", "POST"], ["fridge/recognize", "POST"], ["fridge/scans", "POST"],
+    ["vision/models", "POST"], ["vision/test", "POST"], ["fridge/recognize", "POST"], ["fridge/scans", "POST"],
     ["fridge/scans/abcd/undo", "POST"]
   ]) {
     assert.equal((await call(endpoint, method === "GET" ? undefined : config, method, guest)).status, 403);
@@ -78,6 +78,82 @@ test("识别配置只供家庭使用，密钥不会回显、随备份导出或�
   assert.equal(locked.settings.baseUrl, saved.settings.baseUrl);
   assert.equal(visionConfig(null, env).model, config.model);
   assert.ok(!(await fs.readFile(path.join(root, ".vision-settings.json"), "utf8")).includes(key));
+});
+
+test("无须先保存或填写模型即可拉取列表，保留显示名和图片能力，隐藏其他上游字段", async (context) => {
+  const { call, env, root } = await kitchen(context);
+  const requests = [];
+  const catalog = { data: [
+    { id: "provider/flash", display_name: "Flash 4.1", modalities: { input: ["text", "image"] }, secret: key },
+    { id: "provider/text", name: "Text", architecture: { input_modalities: ["text"] } },
+    { id: "provider/flash" }, null, {}, { id: " " }, { id: "long".repeat(50) }, "other"
+  ] };
+  const server = http.createServer(async (request, response) => {
+    requests.push([request.method, request.url, request.headers.authorization, await text(request)]);
+    response.end(JSON.stringify(catalog));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  context.after(() => server.close());
+  const baseUrl = `http://127.0.0.1:${server.address().port}/v1`;
+  const address = `${baseUrl}/chat/completions/`;
+  const temporary = await call("vision/models", { baseUrl: address, apiKey: key, model: "" });
+  assert.deepEqual(temporary.models, [
+    { id: "provider/flash", name: "Flash 4.1", image: true },
+    { id: "provider/text", name: "Text", image: false },
+    { id: "other", name: "other", image: null }
+  ]);
+  assert.deepEqual(requests, [["GET", "/v1/models", `Bearer ${key}`, ""]]);
+  assert.equal((await call("vision/settings")).settings.configured, false);
+  assert.ok(!(await fs.readdir(root)).includes(".vision-settings.json"));
+  const stored = await call("vision/settings", { baseUrl, apiKey: key, model: "other" }, "PUT");
+  assert.equal(stored.status, 200);
+  assert.equal((await call("vision/models", { baseUrl: `${baseUrl}/models`, apiKey: "" })).status, 200);
+  assert.equal((await call("vision/models", {})).status, 200);
+  assert.equal((await call("vision/models", { baseUrl: `${baseUrl}/new` })).status, 400);
+  assert.equal(requests.length, 3);
+  assert.deepEqual(requests[1], requests[0]);
+  assert.deepEqual(requests[2], requests[0]);
+  assert.deepEqual((await call("vision/settings")).settings, stored.settings);
+  env.KITCHEN_AI_BASE_URL = baseUrl;
+  env.KITCHEN_AI_API_KEY = randomUUID();
+  const locked = await call("vision/models", { baseUrl: `${baseUrl}/other`, apiKey: randomUUID() });
+  assert.deepEqual(locked.models, temporary.models);
+  assert.deepEqual(requests.at(-1), ["GET", "/v1/models", `Bearer ${env.KITCHEN_AI_API_KEY}`, ""]);
+  const chosen = await call("vision/settings", { model: "provider/flash" }, "PUT");
+  assert.equal(chosen.settings.modelLocked, false);
+  assert.equal((await call("vision/settings")).settings.model, "provider/flash");
+  env.KITCHEN_AI_MODEL = "other";
+  const forced = await call("vision/settings", { model: "provider/flash" }, "PUT");
+  assert.equal(forced.settings.modelLocked, true);
+  assert.equal(forced.settings.model, "other");
+});
+
+test("模型列表异常时保留已有配置，不把上游错误页和密钥返回给浏览器", async (context) => {
+  const { call } = await kitchen(context);
+  let status = 200;
+  let body = "";
+  const server = http.createServer((request, response) => {
+    response.writeHead(status);
+    response.end(body);
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  context.after(() => server.close());
+  const config = { baseUrl: `http://127.0.0.1:${server.address().port}/v1`, model: "my-model", apiKey: key };
+  const saved = await call("vision/settings", config, "PUT");
+  for (const [code, content, reason] of [
+    [401, key, /密钥/], [404, key, /手动填写/], [200, "<html>" + key, /手动填写/],
+    [200, '{"data":[]}', /可用模型/], [200, '{"error":"invalid"}', /可用模型/]
+  ]) {
+    status = code;
+    body = content;
+    const result = await call("vision/models", { baseUrl: config.baseUrl });
+    assert.equal(result.status, 502);
+    assert.match(result.error, reason);
+    assert.ok(!JSON.stringify(result).includes(key));
+  }
+  assert.deepEqual((await call("vision/settings")).settings, saved.settings);
 });
 
 test("图片经模型生成可核对的草稿，取消不改库存，确认后也不保存原图", async (context) => {

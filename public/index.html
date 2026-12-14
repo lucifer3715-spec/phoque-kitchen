@@ -586,7 +586,7 @@
   </div>
 
   <!-- 菜谱详情弹窗 -->
-  <div id="recipe-detail-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="detail-modal-title">
+  <div id="recipe-detail-modal" class="modal-backdrop hidden" data-dismiss-on-backdrop role="dialog" aria-modal="true" aria-labelledby="detail-modal-title">
     <div class="modal-sheet detail-sheet">
       <button type="button" class="modal-close-btn" data-close-modal="recipe-detail-modal" aria-label="关闭">
         ✕
@@ -1333,12 +1333,22 @@
           <label>接口地址
             <input id="vision-url" type="url" required placeholder="https://你的接口地址/v1" maxlength="512" autocapitalize="off" spellcheck="false" />
           </label>
-          <label>模型 ID
-            <input id="vision-model" required placeholder="deepseek/deepseek-flash" maxlength="150" autocapitalize="off" spellcheck="false" />
-          </label>
           <label>API 密钥
             <input id="vision-key" type="password" maxlength="1024" autocomplete="new-password" autocapitalize="off" spellcheck="false" />
           </label>
+          <div class="vision-model-field">
+            <label for="vision-model">模型 ID</label>
+            <div class="vision-model-input">
+              <input id="vision-model" required placeholder="选择或手填模型 ID" maxlength="150" autocapitalize="off" spellcheck="false" />
+              <button type="button" id="vision-fetch" class="btn btn-ice" aria-controls="vision-models">拉取模型</button>
+            </div>
+          </div>
+          <details id="vision-models" class="hidden">
+            <summary id="vision-list-title"></summary>
+            <input type="search" id="vision-filter" aria-label="搜索模型名称或 ID" placeholder="搜索模型名称或 ID" maxlength="150" autocapitalize="off" spellcheck="false" />
+            <div id="vision-options" role="group" aria-label="可用模型"></div>
+            <small id="vision-count" role="status"></small>
+          </details>
         </fieldset>
         <label class="scan-option"><span>自动入库<small>每项都识别清楚时直接放入冰箱</small></span><input type="checkbox" id="vision-auto-in" /></label>
         <label class="scan-option"><span>自动出库<small>仅限品名和规格匹配的独立包装</small></span><input type="checkbox" id="vision-auto-out" /></label>

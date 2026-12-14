@@ -384,7 +384,7 @@ function closeModal(id) {
 }
 
 function attemptCloseModal(id) {
-  if (id === "fridge-scan-modal" && !fridgeScanner.canClose()) return false;
+  if ((id === "fridge-scan-modal" || id === "vision-modal") && !fridgeScanner.canClose(id)) return false;
   if (id === "recipe-editor-modal" && state.editor.dirty) {
     if (!window.confirm("菜谱还有未保存的改动，确定要放弃修改吗？")) {
       return false;
@@ -5961,7 +5961,7 @@ function bindEvents() {
   document.querySelectorAll("[data-close-modal]").forEach((btn) => {
     btn.addEventListener("click", () => attemptCloseModal(btn.dataset.closeModal));
   });
-  document.querySelectorAll(".modal-backdrop").forEach((backdrop) => {
+  document.querySelectorAll("[data-dismiss-on-backdrop]").forEach((backdrop) => {
     backdrop.addEventListener("click", (e) => {
       if (e.target === backdrop) attemptCloseModal(backdrop.id);
     });

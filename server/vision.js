@@ -26,31 +26,35 @@ function endpoint(value) {
       url.search || url.hash || url.href.length > 512) {
     throw createHttpError("接口地址不能包含账号、密码、查询参数或片段");
   }
-  return url.href.replace(/\/+$/, "").replace(/\/chat\/completions$/, "");
+  return url.href.replace(/\/+$/, "").replace(/\/(?:chat\/completions|models)$/, "");
 }
 
-export function visionConfig(saved, env, input) {
+export function visionConfig(saved, env, input, { requireModel = true } = {}) {
   const locked = Boolean(env.KITCHEN_AI_BASE_URL || env.KITCHEN_AI_API_KEY || env.KITCHEN_AI_MODEL);
+  const modelLocked = Boolean(env.KITCHEN_AI_MODEL);
   const source = locked ? {
-    baseUrl: env.KITCHEN_AI_BASE_URL, apiKey: env.KITCHEN_AI_API_KEY, model: env.KITCHEN_AI_MODEL
+    baseUrl: env.KITCHEN_AI_BASE_URL, apiKey: env.KITCHEN_AI_API_KEY,
+    model: env.KITCHEN_AI_MODEL || (!saved?.baseUrl && saved?.model)
   } : saved || {};
   const edit = locked ? null : input;
-  const baseUrl = edit ? endpoint(edit.baseUrl) : source.baseUrl ? endpoint(source.baseUrl) : "";
-  const model = edit ? clean(edit.model, 150) : source.model || DEFAULT_MODEL;
+  const address = edit?.baseUrl ?? source.baseUrl;
+  const baseUrl = address ? endpoint(address) : "";
+  const model = edit || (!modelLocked && input?.model !== undefined) ? clean(input.model, 150) : source.model || DEFAULT_MODEL;
   const newKey = typeof edit?.apiKey === "string" ? edit.apiKey.trim() : "";
   const apiKey = newKey || (baseUrl === source.baseUrl || locked ? source.apiKey : "") || "";
-  if (input && (!baseUrl || !model || !apiKey)) {
-    throw createHttpError(locked ? "请补全服务器的识别配置" : "请填写接口地址、模型和密钥。更换地址需重新输入密钥");
+  if (input && (!baseUrl || !apiKey)) {
+    throw createHttpError(locked ? "请补全服务器的识别配置" : "请填写接口地址和密钥。更换地址需重新输入密钥");
   }
+  if (input && requireModel && !model) throw createHttpError("请选择或填写模型 ID");
   if (apiKey.length > 1024 || /[^\x21-\x7e]/.test(apiKey)) {
     throw createHttpError("密钥格式无效，请检查是否有空格或换行");
   }
   const options = input || saved;
-  return { baseUrl, apiKey, model, locked, autoIn: options?.autoIn === true, autoOut: options?.autoOut === true };
+  return { baseUrl, apiKey, model, locked, modelLocked, autoIn: options?.autoIn === true, autoOut: options?.autoOut === true };
 }
 
-export function publicConfig({ baseUrl, apiKey, model, locked, autoIn, autoOut }) {
-  return { baseUrl, model, locked, autoIn, autoOut, configured: Boolean(baseUrl && apiKey && model) };
+export function publicConfig({ baseUrl, apiKey, model, locked, modelLocked, autoIn, autoOut }) {
+  return { baseUrl, model, locked, modelLocked, autoIn, autoOut, configured: Boolean(baseUrl && apiKey && model) };
 }
 
 export function readScanPhoto(body) {
@@ -126,52 +130,90 @@ export function normalizeRecognition(mode, data) {
   return { items, excluded };
 }
 
-async function ask(config, prompt, imageUrl, signal) {
-  if (!publicConfig(config).configured) throw createHttpError("请先在设置里配置图片识别", 400);
+async function requestProvider(config, signal, body) {
+  const listing = !body;
+  const path = listing ? "models" : "chat/completions";
+  const maxBytes = listing ? 8 * 1024 * 1024 : MAX_RESPONSE;
   const controller = new AbortController();
   const cancel = () => controller.abort();
-  const timer = setTimeout(cancel, 45000);
+  const timer = setTimeout(cancel, listing ? 15000 : 45000);
+  if (signal?.aborted) cancel();
   signal?.addEventListener("abort", cancel, { once: true });
   try {
-    const body = {
-      model: config.model, stream: false, max_tokens: 6000,
-      messages: [{ role: "user", content: [
-        { type: "text", text: prompt },
-        { type: "image_url", image_url: { url: imageUrl } }
-      ] }]
-    };
-    if (config.model === DEFAULT_MODEL) body.reasoning_effort = "none";
-    const response = await fetch(`${config.baseUrl}/chat/completions`, {
-      method: "POST", redirect: "error", signal: controller.signal,
-      headers: { Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json" },
+    const response = await fetch(`${config.baseUrl}/${path}`, {
+      method: listing ? "GET" : "POST", redirect: "error", signal: controller.signal,
+      headers: { Authorization: `Bearer ${config.apiKey}`, Accept: "application/json",
+        ...(!listing ? { "Content-Type": "application/json" } : {}) },
       body: JSON.stringify(body)
     });
     if (!response.ok) {
       await response.body?.cancel();
+      if (listing && [404, 405, 501].includes(response.status)) {
+        throw createHttpError("接口不支持拉取模型或地址有误，可手动填写模型 ID", 502);
+      }
       const message = {
-        401: "密钥未通过验证", 403: "没有访问这个模型的权限", 404: "请检查接口地址和模型 ID",
-        400: "请确认模型支持图片和聊天接口", 429: "调用太频繁或额度不足，请稍后再试"
+        401: "密钥未通过验证", 403: listing ? "没有读取模型列表的权限" : "没有访问这个模型的权限",
+        404: "请检查接口地址和模型 ID", 400: listing ? "请检查模型接口地址" : "请确认模型支持图片和聊天接口",
+        429: "调用太频繁或额度不足，请稍后再试"
       }[response.status] || "识别服务暂时不可用";
       throw createHttpError(`${message}（${response.status}）`, 502);
     }
     const buffers = [];
     let size = 0;
-    for await (const chunk of response.body) {
+    for await (const chunk of response.body || []) {
       size += chunk.length;
-      if (size > MAX_RESPONSE) throw createHttpError("模型回复过长，请分批识别", 502);
+      if (size > maxBytes) throw createHttpError(listing ? "模型列表过大，请手动填写模型 ID" : "模型回复过长，请分批识别", 502);
       buffers.push(chunk);
     }
-    const answer = parseOutput(Buffer.concat(buffers).toString("utf8"))?.choices?.[0];
-    if (answer?.finish_reason === "length") throw createHttpError("清单太长，请分批上传", 502);
-    return parseOutput(answer?.message?.content);
+    return Buffer.concat(buffers).toString("utf8");
   } catch (error) {
     if (error.status) throw error;
-    if (controller.signal.aborted) throw createHttpError("识别超时，请稍后重试", 504);
+    if (controller.signal.aborted) throw createHttpError(listing ? "拉取模型超时，请重试" : "识别超时，请稍后重试", 504);
     throw createHttpError("厨房服务器连不上识别服务，请检查接口地址和网络", 502);
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", cancel);
   }
+}
+
+export async function listVisionModels(config, signal) {
+  const response = await requestProvider(config, signal);
+  let catalog;
+  try {
+    catalog = JSON.parse(response);
+  } catch {
+    throw createHttpError("接口没有返回模型列表，请检查地址或手动填写模型 ID", 502);
+  }
+  const entries = Array.isArray(catalog) ? catalog : catalog?.data ?? catalog?.models;
+  const models = new Map();
+  if (Array.isArray(entries)) {
+    for (const entry of entries) {
+      const raw = typeof entry === "string" ? entry : entry?.id;
+      const id = typeof raw === "string" ? raw.trim() : "";
+      if (!id || id.length > 150 || /[\u0000-\u001f]/.test(id) || models.has(id)) continue;
+      const name = clean(entry.display_name, 150) || clean(entry.name, 150) || id;
+      const inputs = entry.modalities?.input ?? entry.input_modalities ?? entry.architecture?.input_modalities;
+      const image = Array.isArray(inputs) && inputs.length ? inputs.includes("image") : null;
+      models.set(id, { id, name, image });
+    }
+  }
+  if (!models.size) throw createHttpError("接口没有返回可用模型，请检查密钥权限或手动填写模型 ID", 502);
+  return [...models.values()];
+}
+
+async function ask(config, prompt, imageUrl, signal) {
+  if (!publicConfig(config).configured) throw createHttpError("请先在设置里配置图片识别", 400);
+  const body = {
+    model: config.model, stream: false, max_tokens: 6000,
+    messages: [{ role: "user", content: [
+      { type: "text", text: prompt },
+      { type: "image_url", image_url: { url: imageUrl } }
+    ] }]
+  };
+  if (config.model === DEFAULT_MODEL) body.reasoning_effort = "none";
+  const answer = parseOutput(await requestProvider(config, signal, body))?.choices?.[0];
+  if (answer?.finish_reason === "length") throw createHttpError("清单太长，请分批上传", 502);
+  return parseOutput(answer?.message?.content);
 }
 
 export async function testVision(config, input, signal) {
