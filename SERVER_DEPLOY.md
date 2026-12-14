@@ -1,18 +1,21 @@
-# 🐧 阿咩豹私房菜谱 · 自有 Linux 服务器部署指南
+# <img src="./public/icons/icon-192.png" width="36" height="36" align="middle" alt=""> 阿咩豹的小厨房 · Linux 服务器部署指南
 
-把服务跑在自己的 Linux 服务器上，可以在本地磁盘保存菜谱、成品照片和冰箱账本。无需安装 npm 第三方依赖，使用 **Node.js 20+**。
+每套服务供一个家庭共用，菜谱、成品照片和冰箱账本保存在服务器磁盘上。需要 **Node.js 20+**，无需安装 npm 第三方依赖。只想先在自己电脑上体验，可以看 [README 的本地体验](./README.md#本地体验)。已有数据请直接看[升级说明](#已有小厨房怎样升级)。
+
+如果要给陌生人演示，请另外启动一套服务，使用独立的数据目录、密码和示例数据，不接入家庭的识别密钥。访客可以看到菜谱和买菜好物，包括里面的照片、链接和备注。
 
 ---
 
 ## 第 1 步：把项目传到服务器
 
-把电脑上的 `ameibao-recipes` 整个文件夹上传到服务器（比如 `/opt/ameibao-recipes`）。
+以下步骤假设用有 `sudo` 权限的普通用户首次部署。服务器目录统一使用 `/opt/ameibao-recipes`，方便沿用原来的服务配置。
 
-- 如果你用 **宝塔 / 1Panel 面板**：文件管理里新建 `/opt/ameibao-recipes`，直接打包成 zip 上传并解压即可。
-- 如果你用 **Windows PowerShell**：
-  ```powershell
-  scp -r ".\ameibao-recipes" root@你的服务器IP:/opt/
-  ```
+```bash
+sudo install -d -m 750 -o "$(id -un)" -g "$(id -gn)" /opt/ameibao-recipes
+git clone https://github.com/lucifer3715-spec/phoque-kitchen.git /opt/ameibao-recipes
+```
+
+使用面板也可以下载仓库 ZIP 并解压，确保 `dev-server.mjs` 直接放在 `/opt/ameibao-recipes/` 下，运行服务的用户可以读写数据目录。请勿把本地 `.env`、`.dev.vars`、`.local-db/` 或 `kitchen-data/` 一起上传到新实例。
 
 ---
 
@@ -22,15 +25,16 @@ SSH 连上服务器后执行：
 
 ```bash
 cd /opt/ameibao-recipes
-cp .env.example .env
+if [ ! -e .env ]; then
+  install -m 600 .env.example .env
+fi
 nano .env
 ```
 
-把 `.env` 里的 `KITCHEN_PASSWORD=your-family-passcode` 改成你们自己的家庭密码。如果希望把菜谱分享给爱做菜的朋友看，还可以把 `# GUEST_PASSWORD=...` 取消注释，单独设一个只读访客密码（朋友登录后不能点菜、修改、查看冰箱或导出数据）。
+**先替换 `KITCHEN_PASSWORD` 的示例值。** 留空时会启用公开的本地体验密码。需要只读分享时，再单独设置一个与家庭密码不同的 `GUEST_PASSWORD`。访客不能点菜、修改、查看冰箱或导出数据。
 
-- **如果还没有域名**，先直接通过 `IP:端口` 访问：保持 `HOST=0.0.0.0`、`PORT=8788`（记得在服务器安全组/防火墙放行 `8788` 端口）。
-- **如果你有域名准备配 HTTPS**（强烈推荐，iPhone 离线缓存最完整）：`HOST=127.0.0.1` 即可。
-- **数据存放**：菜谱、照片、好物渠道与冷热分离的冰箱库存/年度流水默认保存在服务器 `/opt/ameibao-recipes/kitchen-data/`（可通过 `.env` 中的 `DATA_DIR` 自定义目录）。
+- 保持 `HOST=127.0.0.1`、`PORT=8788`，让同机 HTTPS 反向代理转发请求。无需在公网开放 `8788` 端口。
+- 模板设定 `DATA_DIR=./kitchen-data`，对应 `/opt/ameibao-recipes/kitchen-data/`。完全不指定 `DATA_DIR` 时才会使用 `.local-db/`。相对路径以项目目录为起点。
 
 ---
 
@@ -59,18 +63,19 @@ node dev-server.mjs
 
 ## 第 4 步：设置后台常驻运行（开机自启，关掉 SSH 不掉线）
 
-直接运行下面整段命令创建 systemd 服务：
+在刚才的普通用户终端里运行下面的命令。服务将以该用户身份运行，并使用 `command -v node` 找到的 Node.js 路径。
 
 ```bash
-sudo tee /etc/systemd/system/ameibao.service > /dev/null <<'EOF'
+sudo tee /etc/systemd/system/ameibao.service > /dev/null <<EOF
 [Unit]
 Description=Ameibao Kitchen Recipes Server
 After=network.target
 
 [Service]
 Type=simple
+User=$(id -un)
 WorkingDirectory=/opt/ameibao-recipes
-ExecStart=/usr/bin/node /opt/ameibao-recipes/dev-server.mjs
+ExecStart=$(command -v node) /opt/ameibao-recipes/dev-server.mjs
 Restart=always
 RestartSec=3
 Environment=NODE_ENV=production
@@ -84,22 +89,21 @@ sudo systemctl enable --now ameibao
 sudo systemctl status ameibao
 ```
 
-> 如果 `which node` 不是 `/usr/bin/node`（比如装在 `/usr/local/bin/node`），把上面 `ExecStart=` 里的路径换成 `which node` 查出来的实际路径即可。
+服务启动后可在服务器上执行 `curl -fsS http://127.0.0.1:8788/api/health` 确认服务响应。再检查启动日志和 `.env`，确认没有使用本地体验密码或模板中的示例密码。
 
 ---
 
-## 第 5 步：域名 + 免费 HTTPS（给 iPhone 最佳灵动岛 App 体验）
+## 第 5 步：通过 HTTPS 访问
 
-- **如果用宝塔 / 1Panel**：新建一个反向代理网站指向 `http://127.0.0.1:8788`，在面板里点一键申请 Let's Encrypt 免费 SSL 证书并开启强制 HTTPS，**搞定**！
-- **如果喜欢极简命令行 Caddy**（全自动续期 HTTPS）：
-  安装 Caddy 后，把 `/etc/caddy/Caddyfile` 写成两行：
+- **使用宝塔或 1Panel**。把域名解析到服务器，创建反向代理网站，目标为 `http://127.0.0.1:8788`。保留原始 `Host`，传递 `X-Forwarded-Proto`，申请证书并开启强制 HTTPS。
+- **使用同机 Caddy**。把域名解析到服务器，允许外部访问 80 和 443 端口。将以下配置加入 `/etc/caddy/Caddyfile`，把 `cook.example.com` 换成自己的域名。
   ```text
-  cook.你的域名.com {
+  cook.example.com {
       reverse_proxy 127.0.0.1:8788
   }
   ```
-  执行 `sudo systemctl reload caddy`，浏览器打开 `https://cook.你的域名.com` 就上线了！
-- **没有域名时**：直接用 iPhone Safari 打开 `http://你的服务器IP:8788`，同样可以点底部分享按钮 ->「添加到主屏幕」，正常记录菜谱、传图和点菜。
+  执行 `sudo systemctl reload caddy`，再通过自己的 HTTPS 域名登录。
+- **暂时没有域名**。可以在自己的电脑上运行 `ssh -N -L 18788:127.0.0.1:8788 用户名@服务器地址`，保持该终端打开，用同一台电脑访问 `http://127.0.0.1:18788` 进行验证。
 
 ---
 
@@ -108,7 +112,7 @@ sudo systemctl status ameibao
 1. 先在设置里导出完整图文备份，确认服务器实际使用的 `DATA_DIR`。未配置时服务使用项目根目录下的 `.local-db/`。
 2. 更新 `dev-server.mjs`、`server/` 和 `public/`，保留服务器自己的 `.env`、数据目录和照片。现有菜谱、清单和冰箱文件可继续使用。使用 systemd 的部署运行 `sudo systemctl restart ameibao`。
 3. 每个数据目录只运行一个 Node.js 进程。服务在内存里记录四类数据的版本，重启后客户端会重新获取完整数据。直接替换磁盘数据后也请重启服务。
-4. 更新前端资源时，同步递增 `public/sw.js` 的 `SHELL_CACHE` 版本。如果增加了离线需要的新文件，记得加入 `SHELL_ASSETS`。升级时联网打开一次，再关闭并重开小厨房以使用新资源。
+4. 升级时联网打开一次，等新资源下载完成，关闭所有小厨房页面和主屏幕里的小厨房，再重新打开。如果自行修改前端资源，同步递增 `public/sw.js` 的 `SHELL_CACHE` 版本，把离线需要的新文件加入 `SHELL_ASSETS`。
 
 ## 配置冰箱图片识别
 
@@ -133,4 +137,6 @@ KITCHEN_AI_MODEL=deepseek/deepseek-flash
 
 ## 日常数据备份提示
 
-所有菜谱和压缩后的照片都在 `/opt/ameibao-recipes/kitchen-data/`，随时可以在网页右下角（手机端）或右上角齿轮按钮进入「小厨房设置 -> 导出完整图文备份」（含全部照片 Base64），换新服务器或新仓库时点击「导入恢复备份」即可一键还原；也可以把 `kitchen-data` 文件夹打包下载一份留底。
+打开手机底部的「厨房」或电脑右上角的设置，选择「导出完整图文备份」。换服务器后，点「导入恢复备份」，先核对内容，再选择合并或覆盖。覆盖会清空当前数据，请提前另存一份备份。
+
+整目录备份请以运行日志中的数据存储目录为准。按本文模板部署时是 `/opt/ameibao-recipes/kitchen-data/`。备份可能包含私密信息，请勿上传到公开仓库或作为演示数据分享。
