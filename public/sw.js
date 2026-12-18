@@ -1,6 +1,7 @@
-const SHELL_CACHE = "ameibao-shell-v13";
+const SHELL_CACHE = "ameibao-shell-v14";
 const IMAGE_CACHE = "ameibao-images-v2";
 const MAX_CACHED_IMAGES = 160;
+const pendingShares = new Map();
 
 const SHELL_ASSETS = [
   "/index.html",
@@ -27,6 +28,58 @@ function normalizeImageCacheKey(request) {
   const url = new URL(request.url);
   const pathParam = url.searchParams.get("path") || "";
   return new Request(`${url.origin}/api/image?path=${encodeURIComponent(pathParam)}`);
+}
+
+function sharedImage(file) {
+  if (!(file instanceof File) || !file.size) return null;
+  if (file.type.startsWith("image/")) return file;
+  if (file.type && file.type !== "application/octet-stream") return null;
+  const extension = file.name.match(/\.(png|jpe?g|webp)$/i)?.[1].toLowerCase();
+  if (!extension) return null;
+  const type = extension === "jpg" ? "jpeg" : extension;
+  return new File([file], file.name, { type: "image/" + type });
+}
+
+async function readSharedImages(request) {
+  const origin = request.headers.get("origin");
+  const site = request.headers.get("sec-fetch-site");
+  if (request.mode !== "navigate" || request.destination !== "document" ||
+      (site && site !== "none" && site !== "same-origin") ||
+      (origin && origin !== "null" && origin !== self.location.origin)) {
+    return { error: "请从手机相册或截图工具分享订单图片" };
+  }
+  const limit = 30 * 1024 * 1024;
+  if (Number(request.headers.get("content-length")) > 5 * limit + 65536) {
+    return { error: "图片太大，请分批分享，每张不超过 30 MB" };
+  }
+  try {
+    const form = await request.formData();
+    const entries = form.getAll("images");
+    if (entries.length > 5) return { error: "一次最多分享 5 张图片，请分批选择" };
+    const files = entries.map(sharedImage);
+    if (!files.length || files.includes(null)) {
+      return { error: "没有收到有效图片，请从相册选择订单截图" };
+    }
+    if (files.some((file) => file.size > limit)) return { error: "请分享每张不超过 30 MB 的图片" };
+    return { files, needsConfirmation: origin === "null" && site !== "none" };
+  } catch {
+    return { error: "没有收到图片，请从相册选择订单截图" };
+  }
+}
+
+async function receiveShare(event) {
+  const share = await readSharedImages(event.request);
+  const id = crypto.randomUUID();
+  event.waitUntil(new Promise((resolve) => {
+    function release() {
+      clearTimeout(timer);
+      pendingShares.delete(id);
+      resolve();
+    }
+    const timer = setTimeout(release, 45000);
+    pendingShares.set(id, { share, release });
+  }));
+  return Response.redirect(new URL("/?share-in=" + id, self.location.origin), 303);
 }
 
 async function trimImageCache(cache) {
@@ -66,6 +119,11 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("message", (event) => {
+  if (event.data?.type === "TAKE_SHARED_ORDER" && event.ports[0]) {
+    const pending = pendingShares.get(event.data.id);
+    pending?.release();
+    event.ports[0].postMessage(pending?.share || null);
+  }
   if (event.data?.type === "CLEAR_USER_CACHE") {
     event.waitUntil(caches.delete(IMAGE_CACHE));
   }
@@ -73,10 +131,13 @@ self.addEventListener("message", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const { request } = event;
-  if (request.method !== "GET") return;
-
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  if (request.method === "POST" && url.pathname === "/share-in") {
+    event.respondWith(receiveShare(event));
+    return;
+  }
+  if (request.method !== "GET") return;
 
   // Immutable versioned recipe images: cache-first (keyed solely by ?path=)
   if (url.pathname === "/api/image") {
@@ -101,7 +162,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  const asset = url.pathname === "/" ? "/index.html" : url.pathname;
+  const asset = url.pathname === "/" || url.pathname === "/share-in" ? "/index.html" : url.pathname;
   if (!SHELL_ASSETS.includes(asset)) return;
   event.respondWith(
     caches.open(SHELL_CACHE).then(async (cache) => {

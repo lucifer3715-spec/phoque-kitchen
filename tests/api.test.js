@@ -597,6 +597,13 @@ test("dev-server negotiates gzip and ETags and uses the direct client address wh
     });
 
     const baseUrl = `http://127.0.0.1:${port}`;
+    const share = new FormData();
+    share.append("images", new Blob(["test"], { type: "image/png" }), "receipt.png");
+    const fallback = await fetch(`${baseUrl}/share-in`, { method: "POST", body: share, redirect: "manual" });
+    assert.equal(fallback.status, 303);
+    assert.equal(fallback.headers.get("location"), "/?share-in=missing");
+    assert.equal(fallback.headers.get("cache-control"), "no-store");
+
     const script = await fetch(`${baseUrl}/js/app.js`, { headers: { "Accept-Encoding": "gzip" } });
     assert.equal(script.headers.get("content-encoding"), "gzip");
     assert.equal(script.headers.get("vary"), "Accept-Encoding");

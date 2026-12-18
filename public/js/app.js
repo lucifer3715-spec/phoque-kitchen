@@ -189,6 +189,7 @@ let pendingFridgeConsumes = [];
 let fridgeConsumeFlushTimer = null;
 let activeFridgeFlushPromise = null;
 let fridgeScanner;
+let sharedOrder;
 let handlingPopState = false;
 
 const wakeLockCtrl = createWakeLockController({
@@ -422,6 +423,32 @@ function registerServiceWorker() {
   }
 }
 
+function takeSharedOrder() {
+  const url = new URL(location.href);
+  const id = url.searchParams.get("share-in");
+  if (id === null && url.pathname !== "/share-in") return null;
+  history.replaceState(null, "", "/");
+  const worker = navigator.serviceWorker?.controller;
+  const missing = { error: "未能接收分享，请从相册选择订单截图，或重新分享" };
+  if (!worker || !id || id === "missing") return missing;
+  return new Promise((resolve) => {
+    const channel = new MessageChannel();
+    const timeout = setTimeout(() => finish(null), 4000);
+    function finish(share) {
+      clearTimeout(timeout);
+      channel.port1.close();
+      resolve(share || missing);
+    }
+    channel.port1.onmessage = (event) => finish(event.data);
+    channel.port1.onmessageerror = () => finish(null);
+    try {
+      worker.postMessage({ type: "TAKE_SHARED_ORDER", id }, [channel.port2]);
+    } catch {
+      finish(null);
+    }
+  });
+}
+
 function renderLockScreen() {
   syncGeneration += 1;
   tabScroll.clear();
@@ -437,6 +464,7 @@ function renderLockScreen() {
   document.getElementById("app-shell").classList.add("hidden");
   document.getElementById("lock-ameibao").innerHTML = '<img src="/favicon.svg#seal" width="152" height="152" alt="阿咩豹" />';
   document.getElementById("lock-hint").classList.toggle("hidden", !state.guestEnabled);
+  document.getElementById("lock-share").classList.toggle("hidden", !sharedOrder);
   document.getElementById("passcode-input").placeholder = state.guestEnabled ? "家庭密码或访客密码" : "家庭密码";
 
   const envWarning = document.getElementById("env-warning");
@@ -461,6 +489,16 @@ function renderAppShell() {
   applyRoleUi();
   applyChefModeUi();
   renderAll();
+  if (sharedOrder) {
+    const order = sharedOrder;
+    sharedOrder = null;
+    if (state.role === "family") {
+      switchMobileTab("fridge");
+      fridgeScanner.openSharedOrder(order);
+    } else {
+      showToast("访客不能入库，请用家庭密码登录后重新分享");
+    }
+  }
 }
 
 function applyRoleUi() {
@@ -3909,6 +3947,7 @@ async function maybeSilentRefresh() {
 }
 
 async function initApp() {
+  sharedOrder = await takeSharedOrder();
   registerServiceWorker();
   await loadInitialWorkspace();
   window.setInterval(maybeSilentRefresh, SILENT_SYNC_INTERVAL_MS);
@@ -4065,6 +4104,10 @@ function bindEvents() {
       persistLocalSnapshot();
       renderAll();
     }
+  });
+  document.getElementById("cancel-share").addEventListener("click", () => {
+    sharedOrder = null;
+    document.getElementById("lock-share").classList.add("hidden");
   });
   document.getElementById("toggle-passcode-vis").addEventListener("click", () => {
     const input = document.getElementById("passcode-input");

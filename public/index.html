@@ -30,6 +30,10 @@
       <div id="lock-ameibao" class="lock-ameibao-wrap"></div>
       <h1 class="lock-title">阿咩豹的小厨房</h1>
       <p class="lock-subtitle">两个人的菜谱，今天想吃什么？</p>
+      <p id="lock-share" class="lock-subtitle hidden" role="status">
+        用家庭密码解锁后继续清单入库
+        <button type="button" id="cancel-share" class="mini-link-btn">取消分享</button>
+      </p>
 
       <form id="login-form" class="login-form">
         <div class="passcode-input-wrap">
@@ -1281,6 +1285,14 @@
       </div>
       <div class="scan-scroll" id="scan-scroll">
         <div id="scan-picker">
+          <div class="scan-drop hidden" id="scan-shared">
+            <strong id="scan-shared-count"></strong>
+            <p>将按订单或小票识别。请确认图片里没有个人信息。</p>
+            <div class="scan-choices">
+              <button type="button" id="scan-reselect" class="btn btn-ice">重新选择</button>
+              <button type="button" id="scan-shared-run" class="btn btn-primary">识别分享图片</button>
+            </div>
+          </div>
           <div class="scan-drop" id="scan-drop">
             <svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#scan-camera-icon"/></svg>
             <strong id="scan-prompt"></strong>

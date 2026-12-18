@@ -174,6 +174,13 @@ const server = http.createServer(async (req, res) => {
     const fullUrl = `${proto}://${host}${req.url || "/"}`;
     const url = new URL(fullUrl);
 
+    if (req.method === "POST" && url.pathname === "/share-in") {
+      req.resume();
+      res.writeHead(303, { Location: "/?share-in=missing", "Cache-Control": "no-store" });
+      res.end();
+      return;
+    }
+
     if (url.pathname.startsWith("/api/")) {
       const method = (req.method || "GET").toUpperCase();
       const bodyBuf =

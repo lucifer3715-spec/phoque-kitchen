@@ -253,6 +253,7 @@ function bindVisionSettings({ openModal, closeModal, showToast, onChange }) {
 export function bindFridgeScanner({ openModal, closeModal, showToast, escapeHtml, defaultZone, flush, applyFridge }) {
   const picker = byId("scan-files");
   const camera = byId("scan-camera");
+  const runShared = byId("scan-shared-run");
   const modal = byId("fridge-scan-modal");
   const list = byId("scan-rows");
   const confirm = byId("scan-confirm");
@@ -308,6 +309,8 @@ export function bindFridgeScanner({ openModal, closeModal, showToast, escapeHtml
     session.ready = ready;
     byId("scan-take").disabled = !ready;
     byId("scan-pick").disabled = !ready;
+    runShared.disabled = !ready;
+    runShared.textContent = "识别分享图片";
     const auto = session.inbound ? config?.autoIn : config?.autoOut;
     byId("scan-policy").textContent = !config ? "正在读取设置…" : !ready ? "请先配置识别接口" :
       auto ? "匹配明确时自动记账" : "确认后才会记账";
@@ -345,12 +348,18 @@ export function bindFridgeScanner({ openModal, closeModal, showToast, escapeHtml
     message("scan-error");
   }
 
-  async function start(mode) {
+  async function start(mode, share = null) {
     dispose();
     const current = {
-      mode, inbound: mode === "in", rows: [], hashes: [], photos: [], photoIndex: 0, controller: new AbortController()
+      mode, inbound: mode === "in", rows: [], hashes: [], photos: [], photoIndex: 0, controller: new AbortController(),
+      sharedFiles: share?.files
     };
     session = current;
+    visible("scan-drop", !current.sharedFiles);
+    visible("scan-shared", Boolean(current.sharedFiles));
+    if (current.sharedFiles) {
+      byId("scan-shared-count").textContent = `已收到 ${current.sharedFiles.length} 张分享图片`;
+    }
     byId("scan-title").textContent = current.inbound ? "清单入库" : "拍照出库";
     byId("scan-prompt").textContent = current.inbound ? "上传订单截图或拍下小票" : "把要吃的食材放在一起";
     byId("scan-hint").textContent = current.inbound
@@ -361,10 +370,17 @@ export function bindFridgeScanner({ openModal, closeModal, showToast, escapeHtml
     enablePicker(null);
     try {
       const result = await api.visionSettings(current.controller.signal);
-      if (session === current && !session.ready) enablePicker(result.settings);
+      if (session !== current || current.ready) return;
+      enablePicker(result.settings);
+      if (share?.error) message("scan-error", share.error);
+      if (current.sharedFiles && current.ready && !share.needsConfirmation) {
+        recognize(current.sharedFiles);
+      }
     } catch (error) {
       if (session === current) {
         byId("scan-policy").textContent = "配置读取失败";
+        runShared.disabled = false;
+        runShared.textContent = "重试连接";
         message("scan-error", errorText(error));
       }
     }
@@ -418,6 +434,7 @@ export function bindFridgeScanner({ openModal, closeModal, showToast, escapeHtml
       message("scan-error", warnings.join("。"));
       return;
     }
+    current.sharedFiles = null;
     current.rows = current.inbound ? items.map(inRow) :
       matchLabels(items, current.fridge).map((row) => ({ ...row, amount: "" }));
     stage("review");
@@ -657,6 +674,12 @@ export function bindFridgeScanner({ openModal, closeModal, showToast, escapeHtml
   }
   byId("scan-take").addEventListener("click", () => camera.click());
   byId("scan-pick").addEventListener("click", () => picker.click());
+  byId("scan-reselect").addEventListener("click", () => start("in"));
+  runShared.addEventListener("click", () => {
+    if (!session?.sharedFiles) return;
+    if (session.ready) recognize(session.sharedFiles);
+    else start("in", { files: session.sharedFiles });
+  });
   byId("scan-drop").addEventListener("dragover", (event) => event.preventDefault());
   byId("scan-drop").addEventListener("drop", (event) => {
     event.preventDefault();
@@ -675,6 +698,7 @@ export function bindFridgeScanner({ openModal, closeModal, showToast, escapeHtml
   });
   confirm.addEventListener("click", submit);
   return {
+    openSharedOrder: (share) => start("in", share),
     canClose: (id) => id === "vision-modal" ? vision.canClose() : canLeaveScan(),
     close(id) {
       if (id === modal.id) dispose();
