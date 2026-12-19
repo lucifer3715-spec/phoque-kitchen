@@ -5,9 +5,21 @@ import { randomUUID } from "./crypto.js";
 
 const AUTH_PATH = ".local-auth.json";
 
+function readEntry(path) {
+  // WebView exposes a null Java String as undefined. Normalize missing rows
+  // before checking for first use, comparing credentials or decoding data.
+  return window.KitchenNative.read(path) ?? null;
+}
+
 function readJson(path) {
-  const data = window.KitchenNative.read(path);
-  return data === null ? null : JSON.parse(data);
+  const data = readEntry(path);
+  if (data === null) return null;
+  try {
+    return JSON.parse(data);
+  } catch {
+    throw new Error(path === AUTH_PATH ? "无法读取本机密码记录，请勿清除应用数据" :
+      "本机数据格式异常，请保留现有数据并检查备份");
+  }
 }
 
 function commit(changes) {
@@ -32,7 +44,7 @@ async function derive(passcode, { salt, iterations }) {
 }
 
 export function hasLocalPasswords() {
-  return window.KitchenNative.read(AUTH_PATH) !== null;
+  return readEntry(AUTH_PATH) !== null;
 }
 
 async function savePasswords(family, guest, previous) {
@@ -44,7 +56,7 @@ async function savePasswords(family, guest, previous) {
     GUEST_PASSWORD: guest ? await derive(guest, params) : "",
     AUTH_SECRET: randomBase64(32)
   };
-  if (window.KitchenNative.read(AUTH_PATH) !== previous) throw new Error("密码已更新，请重新打开应用");
+  if (readEntry(AUTH_PATH) !== previous) throw new Error("密码已更新，请重新打开应用");
   commit([{ path: AUTH_PATH, contentUtf8: JSON.stringify({ params, env }) }]);
 }
 
@@ -54,7 +66,7 @@ export async function setupLocalPasswords(family, guest = "") {
 }
 
 export async function changeLocalPasswords(currentFamily, newFamily, newGuest = "") {
-  const previous = window.KitchenNative.read(AUTH_PATH);
+  const previous = readEntry(AUTH_PATH);
   if (previous === null) throw new Error("请先设置家庭密码");
   const response = await window.fetch("/api/auth/login", {
     method: "POST", headers: { "Content-Type": "application/json" },
@@ -92,7 +104,7 @@ function createPhoneStore() {
     },
     readRecipeRaw: id => readJson(`data/recipes/${id}.json`),
     readImage(path) {
-      const data = window.KitchenNative.read(path);
+      const data = readEntry(path);
       if (data === null) return null;
       const ext = path.split(".").pop().toLowerCase();
       const contentType = ext === "png" || ext === "webp" ? `image/${ext}` : "image/jpeg";
@@ -121,7 +133,11 @@ export function installLocalApi() {
     if (url.origin !== window.location.origin) throw new TypeError("本地版禁止访问外部资源");
     if (!url.pathname.startsWith("/api/")) return fetchAsset(input, options);
     let request = new Request(input instanceof Request ? input : url.href, options);
-    const { env, params } = readJson(AUTH_PATH);
+    const auth = readJson(AUTH_PATH);
+    if (!auth?.env?.KITCHEN_PASSWORD || !auth.env.AUTH_SECRET || !auth.params?.salt || !auth.params.iterations) {
+      throw new Error("本机密码记录不完整，请重新打开应用。请勿清除应用数据");
+    }
+    const { env, params } = auth;
     if (url.pathname === "/api/auth/login" && request.method === "POST") {
       const body = await request.json().catch(() => null);
       const passcode = typeof body?.passcode === "string" ? await derive(body.passcode, params) : null;

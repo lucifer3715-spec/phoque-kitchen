@@ -28,7 +28,8 @@ function phone(t) {
   const files = new Map();
   const prefs = new Map();
   const bridge = {
-    read: path => files.get(path) ?? null,
+    // WebView maps a null Java String to JS undefined on a missing row.
+    read: path => files.get(path),
     list: dir => JSON.stringify([...files.keys()].filter(p => path.posix.dirname(p) === dir)
       .map(p => path.posix.basename(p))),
     commit(json) {
@@ -62,6 +63,38 @@ function phone(t) {
   }
   return { files, bridge };
 }
+
+test("安卓空库首次设密，缺失值在 undefined 和 null 间切换也能重启解锁", async t => {
+  const { bridge, files } = phone(t);
+  const family = randomUUID();
+  assert.equal(local.hasLocalPasswords(), false);
+  await local.setupLocalPasswords(family);
+  local.installLocalApi();
+  assert.equal((await api.login(family)).role, "family");
+  const empty = await api.bootstrap();
+  assert.equal(empty.index.recipes.length, 0);
+  assert.equal(empty.fridge.items.length, 0);
+  assert.equal((await fetch(buildImageUrl("data/images/missing.png"))).status, 404);
+  const { recipe } = await api.createRecipe({ title: "本机菜谱" });
+  await api.logout();
+
+  bridge.read = path => files.get(path) ?? null;
+  local.installLocalApi();
+  assert.equal(local.hasLocalPasswords(), true);
+  await assert.rejects(local.setupLocalPasswords(randomUUID()));
+  await api.login(family);
+  assert.equal((await api.getRecipe(recipe.id)).recipe.title, "本机菜谱");
+});
+
+test("安卓已有密码记录损坏时保留原记录，不进入首次设密", async t => {
+  const { files } = phone(t);
+  files.set(".local-auth.json", "{broken");
+  assert.equal(local.hasLocalPasswords(), true);
+  await assert.rejects(local.setupLocalPasswords(randomUUID()));
+  local.installLocalApi();
+  await assert.rejects(api.login(randomUUID()), /本机密码记录/);
+  assert.equal(files.get(".local-auth.json"), "{broken");
+});
 
 test("安卓本地权限、访客隔离及密码更新后旧会话失效", async t => {
   const { files } = phone(t);
