@@ -2,6 +2,10 @@
 
 **你点菜，我买菜。** 两个人共用一份菜单，点下「想吃」，另一台设备就能看到合并好的买菜清单。买回来的肥牛卷可以按包放进冰箱，备餐时拍一下包装标签，核对后只扣拿走的那一包。
 
+**安卓本地版** · [下载 APK](https://github.com/lucifer3715-spec/phoque-kitchen/releases/latest/download/Ameibao-Kitchen.apk) · [版本说明与校验文件](https://github.com/lucifer3715-spec/phoque-kitchen/releases/latest) · [安装、迁移与源码构建](./android/README.md)
+
+安卓本地版无需服务器，数据保存在手机上。可以用图文备份从网页版迁移，两个版本不会自动同步。下文的家庭服务器、部署与双端同步说明适用于网页版。
+
 每个家庭部署一套，菜谱、照片和账本都存在自己的服务器上。手机可以添加到主屏幕，电脑可以同时看菜单和清单。**图片识别可选**，不接 AI 也能点菜、买菜、手动管理冰箱。
 
 [本地体验](#本地体验) · [部署到自己的服务器](./SERVER_DEPLOY.md) · [手机买菜清单](./docs/shopping-mobile.png) · [电脑双栏](./docs/kitchen-desktop.png) · [配置图片识别](#冰箱拍照出入库)

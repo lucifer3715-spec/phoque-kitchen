@@ -10,3 +10,6 @@ Thumbs.db
 *.log
 *.corrupt.*
 *.tmp
+android/build/
+android/signing/
+android/dist/

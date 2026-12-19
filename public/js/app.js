@@ -42,6 +42,7 @@ import {
   toggleDoneStep
 } from "./cooking-assistant.js";
 
+const android = window.KitchenNative;
 const CHEF_PREF_STORAGE = "ameibao_chef_pref_v1";
 const FRIDGE_VIEW_PREF_STORAGE = "ameibao_fridge_view_pref_v1";
 const SILENT_SYNC_INTERVAL_MS = 5000;
@@ -283,6 +284,16 @@ function showToast(message) {
   }, 2800);
 }
 
+async function copyText(text, success, failure = text) {
+  try {
+    if (android) android.copyText(text);
+    else await navigator.clipboard.writeText(text);
+    showToast(success);
+  } catch {
+    showToast(failure);
+  }
+}
+
 function showCelebration(mood, title, sub) {
   const overlay = document.getElementById("ameibao-celebration");
   const sealBox = document.getElementById("celebration-ameibao");
@@ -346,7 +357,7 @@ function openModal(id, { skipHistory = false } = {}) {
     const wasHidden = modal.classList.contains("hidden");
     modal.classList.remove("hidden");
     syncBodyModalLock();
-    if (wasHidden && !skipHistory && !handlingPopState) {
+    if (!android && wasHidden && !skipHistory && !handlingPopState) {
       const nextUrl =
         id === "recipe-detail-modal" && state.currentDetailId
           ? `#recipe/${encodeURIComponent(state.currentDetailId)}`
@@ -381,6 +392,7 @@ function closeModal(id) {
       }
     }
     syncBodyModalLock();
+    if (android && sharedOrder) queueMicrotask(openPendingShare);
   }
 }
 
@@ -405,6 +417,19 @@ function attemptCloseModal(id) {
     state.fridgeEditor.dirty = false;
   }
   closeModal(id);
+  return true;
+}
+
+function androidBack() {
+  if (window.closeAndroidPasswords?.()) return true;
+  const overlay = document.getElementById("ameibao-celebration");
+  if (!overlay.classList.contains("hidden")) {
+    overlay.classList.add("hidden");
+    return true;
+  }
+  const id = MODAL_STACK_ORDER.find((id) => !document.getElementById(id).classList.contains("hidden"));
+  if (!id) return false;
+  attemptCloseModal(id);
   return true;
 }
 
@@ -449,6 +474,37 @@ function takeSharedOrder() {
   });
 }
 
+async function receiveAndroidShares() {
+  try {
+    const incoming = JSON.parse(android.takeShares());
+    if (!incoming.length) return;
+    const limit = 30 * 1024 * 1024;
+    if (incoming.length > 5) throw new Error();
+    const files = [];
+    for (const item of incoming) {
+      const url = new URL(item.url, location.href);
+      if (url.origin !== location.origin || !url.pathname.startsWith("/incoming/") ||
+          !item.type.startsWith("image/") || item.size > limit) throw new Error();
+      const response = await fetch(url, { cache: "no-store" });
+      if (!response.ok) throw new Error();
+      const blob = await response.blob();
+      if (!blob.size || blob.size > limit) throw new Error();
+      files.push(new File([blob], item.name, { type: item.type }));
+    }
+    // Android share intents can also come from another app without a user gesture.
+    sharedOrder = { files, needsConfirmation: true };
+    if (!state.authenticated) {
+      document.getElementById("lock-share").classList.remove("hidden");
+    } else if (document.body.classList.contains("modal-open")) {
+      showToast("已收到分享图片，关闭当前窗口后继续入库");
+    } else {
+      openPendingShare();
+    }
+  } catch {
+    showToast("未能接收图片，请重新分享最多 5 张图片，每张不超过 30 MB");
+  }
+}
+
 function renderLockScreen() {
   syncGeneration += 1;
   tabScroll.clear();
@@ -489,6 +545,11 @@ function renderAppShell() {
   applyRoleUi();
   applyChefModeUi();
   renderAll();
+  openPendingShare();
+}
+
+function openPendingShare() {
+  if (!state.authenticated || document.body.classList.contains("modal-open")) return;
   if (sharedOrder) {
     const order = sharedOrder;
     sharedOrder = null;
@@ -954,7 +1015,7 @@ async function flushPendingPantryUpdates() {
           else delete state.wishlist.checkedIngredients[key];
         }
         state.syncCursor = "";
-        showToast("勾选未同步，已恢复原状态，请联网后重试");
+        showToast(android ? "保存失败，勾选已恢复" : "勾选未同步，已恢复原状态，请联网后重试");
       }
       for (const [key, checked] of Object.entries(pendingPantryUpdates)) {
         pantryBeforeBatch[key] = Boolean(state.wishlist.checkedIngredients[key]);
@@ -1018,7 +1079,7 @@ function renderWishlistPane() {
   if (items.length === 0) {
     dishesEl.innerHTML = `
       <div class="muted-text" style="padding: 12px 4px; text-align: center;">
-        在菜单点 <strong>♡ 想吃</strong>，两个人都能看到。
+        在菜单点 <strong>♡ 想吃</strong>，${android ? "就能把菜加到这里" : "两个人都能看到"}。
       </div>
     `;
   } else {
@@ -1718,7 +1779,7 @@ async function flushPendingFridgeConsumes() {
           persistLocalSnapshot();
           renderAll();
         }
-        showToast(`出库同步失败，已恢复到冰箱：${err.message}`);
+        showToast(`出库失败，已恢复到冰箱：${err.message}`);
       }
     }
   })().finally(() => {
@@ -2484,7 +2545,7 @@ async function openRecipeDetail(recipeId, { skipHistory = false } = {}) {
     renderRecipeDetailContent(recipe);
   } catch (err) {
     if (state.currentDetailId !== recipeId) return;
-    const message = err.status ? err.message : "离线时只能查看已缓存的菜谱，请联网后再试";
+    const message = err.status || android ? err.message : "离线时只能查看已缓存的菜谱，请联网后再试";
     container.innerHTML = `<p class="form-error">${escapeHtml(message)}</p>`;
   }
 }
@@ -2589,7 +2650,7 @@ function renderRecipeDetailContent(recipe) {
           isFamily ? "还没记录具体做法步骤。" : "暂未记录具体做法步骤。"
         }</p>`;
 
-  const wakeLockSupported = "wakeLock" in navigator;
+  const wakeLockSupported = android || "wakeLock" in navigator;
   const scaleFactors = [0.5, 1, 1.5, 2];
 
   container.innerHTML = `
@@ -3441,14 +3502,19 @@ function renderSettingsModal() {
   toggleBtn.textContent = state.chefMode ? "关闭主厨" : "开启主厨";
   toggleBtn.className = state.chefMode ? "btn btn-warm btn-sm" : "btn btn-ice btn-sm";
 
-  document.getElementById("sync-mode-label").textContent =
-    "两台设备打开小厨房时会自动同步。退出后会清除本机离线记录。";
+  document.getElementById("sync-mode-label").textContent = android
+    ? "数据只保存在这台手机上。锁定后数据仍会保留，卸载或清除应用数据前请先导出备份。"
+    : "两台设备打开小厨房时会自动同步。退出后会清除本机离线记录。";
+
+  if (android) {
+    document.getElementById("local-passwords-btn").classList.toggle("hidden", state.role !== "family");
+  }
 
   const guestLabel = document.getElementById("guest-status-label");
   if (guestLabel) {
     guestLabel.textContent = state.guestEnabled
       ? "👀 访客只读密码：已开启（朋友可用访客密码浏览菜谱与好物）"
-      : "👀 访客只读密码：未开启（可在环境变量配置 GUEST_PASSWORD）";
+      : android ? "👀 访客只读密码：未开启" : "👀 访客只读密码：未开启（可在环境变量配置 GUEST_PASSWORD）";
   }
 
   state.tagManagerDraft = (state.index.tags || []).map((t) => ({
@@ -3512,13 +3578,14 @@ async function commitTagManagerChanges(renameMap = {}) {
     renderTagManagerList();
     renderAll();
     await ensureWishlistRecipesLoaded();
-    showToast("分类标签已同步更新");
+    showToast("分类标签已更新");
   } catch (err) {
     showToast(err.message);
   }
 }
 
 function persistLocalSnapshot() {
+  if (android) return;
   const wishlistRecipes = state.wishlist.items
     .map((item) => state.recipeCache.get(item.recipeId))
     .filter(Boolean);
@@ -3726,17 +3793,7 @@ async function copyPantryListText() {
     }
   }
 
-  const text = lines.join("\n");
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      showToast("📋 已复制买菜清单，直接发微信吧！");
-    } else {
-      showToast("当前浏览器不支持一键复制");
-    }
-  } catch {
-    showToast("复制失败，请检查剪贴板权限");
-  }
+  await copyText(lines.join("\n"), "📋 已复制买菜清单，直接发微信吧！", "复制失败，请检查剪贴板权限");
 }
 
 async function handleCookDish(recipeId) {
@@ -3806,7 +3863,7 @@ function refreshWishlistUi() {
 
 function setSyncStatus(online) {
   const status = document.getElementById("sync-status");
-  const text = online ? "已同步" : "离线浏览";
+  const text = android ? "本机存储" : online ? "已同步" : "离线浏览";
   if (status.textContent !== text) status.textContent = text;
   status.classList.toggle("offline", !online);
 }
@@ -3871,7 +3928,7 @@ async function loadInitialWorkspace() {
     return true;
   } catch (err) {
     if (generation !== syncGeneration) return false;
-    const cached = !err.status && loadOfflineSnapshot();
+    const cached = !android && !err.status && loadOfflineSnapshot();
     if (cached?.index && (!state.authenticated || cached.role === state.role)) {
       applyWorkspace(cached);
       renderAppShell();
@@ -3947,6 +4004,12 @@ async function maybeSilentRefresh() {
 }
 
 async function initApp() {
+  if (android) {
+    await loadInitialWorkspace();
+    window.receiveAndroidShares = receiveAndroidShares;
+    await receiveAndroidShares();
+    return;
+  }
   sharedOrder = await takeSharedOrder();
   registerServiceWorker();
   await loadInitialWorkspace();
@@ -4000,7 +4063,7 @@ function switchMobileTab(tab, restoreScroll = false) {
 async function handleLogout() {
   await Promise.all([flushPendingPantryUpdates(), flushPendingFridgeConsumes()]);
   cookingTimers.clearAll();
-  await api.logout().catch(() => showToast("已清除本机缓存，未能连接服务器"));
+  await api.logout().catch(() => showToast(android ? "已清除登录记录" : "已清除本机缓存，未能连接服务器"));
   state.authenticated = false;
   state.lastSyncAt = 0;
   state.role = "family";
@@ -4093,6 +4156,17 @@ function enableHorizontalDragScroll(el) {
 }
 
 function bindEvents() {
+  if (android) {
+    window.androidBack = androidBack;
+    const settings = document.getElementById("settings-btn");
+    settings.title = "标签管理与本机设置";
+    settings.setAttribute("aria-label", settings.title);
+    document.getElementById("storage-heading").textContent = "📱 本机数据、备份与访客";
+    document.getElementById("force-refresh-btn").textContent = "重新读取本机数据";
+    document.getElementById("local-passwords-btn").addEventListener("click", () => {
+      if (state.authenticated && state.role === "family") window.changeLocalPasswords();
+    });
+  }
   fridgeScanner = bindFridgeScanner({
     openModal, closeModal, showToast, escapeHtml, defaultZone: inferDefaultFridgeZone,
     flush: flushPendingFridgeConsumes,
@@ -4388,7 +4462,7 @@ function bindEvents() {
     if (e.target.closest("[data-cancel-note]")) {
       state.editingNoteRecipeId = null;
       renderWishlistPane();
-      maybeSilentRefresh();
+      if (!android) maybeSilentRefresh();
       return;
     }
     const editNoteBtn = e.target.closest("[data-edit-note]");
@@ -4705,17 +4779,7 @@ function bindEvents() {
           return parts.join(" ");
         })
       ];
-      const text = lines.join("\n");
-      try {
-        if (navigator.clipboard?.writeText) {
-          await navigator.clipboard.writeText(text);
-          showToast(`📋 已复制「${grp.title}」凑单清单`);
-        } else {
-          showToast(text);
-        }
-      } catch {
-        showToast(text);
-      }
+      await copyText(lines.join("\n"), `📋 已复制「${grp.title}」凑单清单`);
       return;
     }
 
@@ -4753,16 +4817,7 @@ function bindEvents() {
       ]
         .filter(Boolean)
         .join(" | ");
-      try {
-        if (navigator.clipboard?.writeText) {
-          await navigator.clipboard.writeText(summaryText);
-          showToast("已复制好物渠道信息");
-        } else {
-          showToast(summaryText);
-        }
-      } catch {
-        showToast(summaryText);
-      }
+      await copyText(summaryText, "已复制好物渠道信息");
       return;
     }
 
@@ -5344,24 +5399,28 @@ function bindEvents() {
       const id = shareBtn.dataset.detailShare;
       const rec = state.recipeCache.get(id);
       if (!rec) return;
-      const shareUrl = `${window.location.origin}${window.location.pathname}#recipe/${encodeURIComponent(
-        id
-      )}`;
-      const mains = (rec.mainIngredients || [])
+      const ingredients = (items) => (items || [])
         .map((m) => `${m.name}${m.amount ? ` ${m.amount}` : ""}`)
         .join("、");
-      const shareText = `🦭 阿咩豹推荐菜谱：${rec.title}${
+      const mains = ingredients(rec.mainIngredients);
+      const summary = `🦭 阿咩豹推荐菜谱：${rec.title}${
         mains ? `\n主料：${mains}` : ""
-      }\n直达链接：${shareUrl}`;
-      try {
-        if (navigator.clipboard?.writeText) {
-          await navigator.clipboard.writeText(shareText);
-          showToast("🔗 已复制菜谱分享链接与用料摘要");
-        } else {
-          showToast(shareUrl);
+      }`;
+      if (android) {
+        const text = [
+          summary,
+          rec.seasonings?.length && `调料：${ingredients(rec.seasonings)}`,
+          ...(rec.steps || []).map((step, i) => `${i + 1}. ${step}`),
+          rec.tips && `小贴士：${rec.tips}`
+        ].filter(Boolean).join("\n");
+        try {
+          android.shareText(text);
+        } catch {
+          await copyText(text, "已复制菜谱");
         }
-      } catch {
-        showToast(shareUrl);
+      } else {
+        const shareUrl = `${location.origin}${location.pathname}#recipe/${encodeURIComponent(id)}`;
+        await copyText(`${summary}\n直达链接：${shareUrl}`, "🔗 已复制菜谱分享链接与用料摘要", shareUrl);
       }
       return;
     }
@@ -5850,7 +5909,7 @@ function bindEvents() {
       return;
     }
     renderSettingsModal();
-    showToast("已从服务器刷新最新菜谱和清单");
+    showToast(android ? "已重新读取本机数据" : "已从服务器刷新最新菜谱和清单");
   });
 
   document.getElementById("export-backup-btn").addEventListener("click", async () => {
@@ -5858,18 +5917,24 @@ function bindEvents() {
     btn.disabled = true;
     btn.textContent = "打包备份中…";
     try {
+      await Promise.all([flushPendingPantryUpdates(), flushPendingFridgeConsumes()]);
       const data = await api.exportFullBackupSmart(true, ({ loaded, total }) => {
         if (total > 0) {
           btn.textContent = `打包中 (${loaded}/${total})…`;
         }
       });
+      const filename = `ameibao-recipes-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      if (android) {
+        android.exportBackup(filename, JSON.stringify(data));
+        return;
+      }
       const blob = new Blob([JSON.stringify(data, null, 2)], {
         type: "application/json"
       });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `ameibao-recipes-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.download = filename;
       a.click();
       URL.revokeObjectURL(url);
       showToast("完整图文备份文件已下载");
@@ -5948,11 +6013,12 @@ function bindEvents() {
     progressEl.textContent = "正在准备导入数据…";
 
     try {
+      await Promise.all([flushPendingPantryUpdates(), flushPendingFridgeConsumes()]);
       const res = await api.importFullBackupSmart(
         parsed,
         strategy,
         ({ imported, total, batch, totalBatches }) => {
-          progressEl.textContent = `正在同步第 ${batch}/${totalBatches} 批（已完成 ${imported}/${total} 道菜谱）…`;
+          progressEl.textContent = `正在导入第 ${batch}/${totalBatches} 批（已完成 ${imported}/${total} 道菜谱）…`;
         }
       );
       if (res.index) state.index = res.index;
@@ -6059,16 +6125,17 @@ function bindEvents() {
         .getElementById("recipe-detail-modal")
         ?.classList.contains("hidden");
       await wakeLockCtrl.restoreIfNeeded(detailOpen);
-      await maybeSilentRefresh();
+      if (!android) await maybeSilentRefresh();
     }
   });
 
-  window.addEventListener("focus", () => {
-    maybeSilentRefresh();
-  });
-  window.addEventListener("online", maybeSilentRefresh);
-  window.addEventListener("offline", () => setSyncStatus(false));
+  if (!android) {
+    window.addEventListener("focus", maybeSilentRefresh);
+    window.addEventListener("online", maybeSilentRefresh);
+    window.addEventListener("offline", () => setSyncStatus(false));
+  }
   window.addEventListener("pagehide", flushPendingPantryUpdates);
+  window.addEventListener("pagehide", flushPendingFridgeConsumes);
 }
 
 bindEvents();

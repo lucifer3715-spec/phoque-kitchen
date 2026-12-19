@@ -142,6 +142,7 @@
 }
 
 #scan-frame {
+  max-height: 26vh;
   max-height: 26dvh;
   overflow: auto;
   overscroll-behavior: contain;
@@ -290,6 +291,7 @@
   background: #fff0e3;
   color: #9e3b23;
   font-size: 14px;
+  max-height: 17vh;
   max-height: 17dvh;
   overflow: auto;
 }
@@ -461,6 +463,7 @@
 }
 
 #vision-options {
+  max-height: min(224px, 29vh);
   max-height: min(224px, 29dvh);
   overflow-y: auto;
   overscroll-behavior: contain;

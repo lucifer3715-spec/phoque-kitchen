@@ -145,7 +145,8 @@ export function createCookingTimerManager({ barEl, onJumpRecipe, onTimerComplete
         for (const t of timers) {
           if (t.finished || t.paused) continue;
           if (t.remainingSec > 0) {
-            t.remainingSec -= 1;
+            // WebView 后台可能暂停回调，回到前台时按截止时间补算。
+            t.remainingSec = Math.max(0, Math.ceil((t.endsAt - Date.now()) / 1000));
             changed = true;
             if (t.remainingSec <= 0) {
               t.finished = true;
@@ -183,6 +184,7 @@ export function createCookingTimerManager({ barEl, onJumpRecipe, onTimerComplete
         const timer = timers.find((t) => t.id === id);
         if (timer && !timer.finished) {
           timer.paused = !timer.paused;
+          if (!timer.paused) timer.endsAt = Date.now() + timer.remainingSec * 1000;
           ensureTicker();
           render();
         }
@@ -194,6 +196,7 @@ export function createCookingTimerManager({ barEl, onJumpRecipe, onTimerComplete
         const timer = timers.find((t) => t.id === id);
         if (timer) {
           timer.remainingSec += 60;
+          timer.endsAt = Date.now() + timer.remainingSec * 1000;
           timer.finished = false;
           timer.paused = false;
           ensureTicker();
@@ -214,11 +217,13 @@ export function createCookingTimerManager({ barEl, onJumpRecipe, onTimerComplete
   return {
     addTimer({ recipeId = "", recipeTitle = "", label = "倒计时", seconds = 60 }) {
       const sec = Math.max(1, Math.round(Number(seconds) || 60));
+      const endsAt = Date.now() + sec * 1000;
       const existing = timers.find(
         (t) => t.recipeId === recipeId && t.label === label && !t.finished
       );
       if (existing) {
         existing.remainingSec = sec;
+        existing.endsAt = endsAt;
         existing.totalSec = sec;
         existing.paused = false;
       } else {
@@ -228,6 +233,7 @@ export function createCookingTimerManager({ barEl, onJumpRecipe, onTimerComplete
           recipeTitle,
           label,
           remainingSec: sec,
+          endsAt,
           totalSec: sec,
           paused: false,
           finished: false
@@ -252,11 +258,17 @@ export function createWakeLockController({ onStatusChange, onUnsupported } = {})
   };
 
   async function acquire() {
-    if (!("wakeLock" in navigator)) {
+    if (!window.KitchenNative && !("wakeLock" in navigator)) {
       onUnsupported?.();
       return false;
     }
     try {
+      if (window.KitchenNative) {
+        window.KitchenNative.keepAwake(true);
+        wakeState.active = true;
+        onStatusChange?.(wakeState);
+        return true;
+      }
       if (wakeState.sentinel) {
         await wakeState.sentinel.release().catch(() => {});
       }
@@ -278,6 +290,7 @@ export function createWakeLockController({ onStatusChange, onUnsupported } = {})
   }
 
   async function release() {
+    if (wakeState.active && window.KitchenNative) window.KitchenNative.keepAwake(false);
     wakeState.wanted = false;
     wakeState.active = false;
     if (wakeState.sentinel) {

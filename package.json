@@ -5,6 +5,7 @@
   "type": "module",
   "description": "阿咩豹的小厨房 · 私人双端同步菜谱与买菜好物渠道库",
   "scripts": {
+    "android": "node android/build.mjs",
     "dev": "node dev-server.mjs",
     "start": "node dev-server.mjs",
     "test": "node --test tests/*.test.js"

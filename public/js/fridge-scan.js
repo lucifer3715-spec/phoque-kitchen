@@ -147,14 +147,17 @@ function bindVisionSettings({ openModal, closeModal, showToast, onChange }) {
     url.value = config.baseUrl;
     model.value = config.model;
     key.value = "";
-    key.placeholder = config.configured ? "已保存，留空沿用原密钥" : "仅保存在厨房服务器";
+    key.placeholder = config.configured ? "已保存，留空沿用原密钥" :
+      window.KitchenNative ? "仅保存在本机" : "仅保存在厨房服务器";
     byId("vision-connection").disabled = false;
     url.disabled = key.disabled = config.locked;
     model.disabled = config.modelLocked;
     byId("vision-auto-in").checked = config.autoIn;
     byId("vision-auto-out").checked = config.autoOut;
     visible("vision-remove", config.configured && !config.locked);
-    byId("vision-help").textContent = config.modelLocked ? "连接和模型由服务器环境变量指定。可查看模型列表和调整自动处理方式。" :
+    byId("vision-help").textContent = window.KitchenNative ?
+      "请使用 HTTPS 接口和支持图片的模型。识别时手机会将压缩图发送给该服务，请先裁去个人信息。" :
+      config.modelLocked ? "连接和模型由服务器环境变量指定。可查看模型列表和调整自动处理方式。" :
       config.locked ? "地址和密钥由服务器提供，可以拉取模型或手动填写模型 ID。" :
       "输入地址和密钥后即可拉取模型。请选择支持图片的模型，127.0.0.1 指厨房服务器本机。";
   }
@@ -233,7 +236,7 @@ function bindVisionSettings({ openModal, closeModal, showToast, onChange }) {
     if (form.reportValidity()) run("test");
   });
   byId("vision-remove").addEventListener("click", () => {
-    if (window.confirm("清除服务器保存的接口地址、模型和密钥？现有库存不受影响。")) run("remove");
+    if (window.confirm("清除保存的接口地址、模型和密钥？现有库存不受影响。")) run("remove");
   });
   return {
     canClose() {
