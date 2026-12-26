@@ -1,12 +1,51 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { access, readFile, readdir } from "node:fs/promises";
 import { runInNewContext } from "node:vm";
+import { COVER_LABELS } from "../public/js/covers.js";
+import { FOOD_SHEETS } from "../public/js/food-icons.js";
 
 const workerScript = await readFile(new URL("../public/sw.js", import.meta.url), "utf8");
 const manifest = JSON.parse(await readFile(new URL("../public/manifest.json", import.meta.url), "utf8"));
 const target = manifest.share_target;
 const origin = "https://kitchen.test";
+
+test("离线安装能读到木屋日夜场景、全部食材图集和菜谱封面", async () => {
+  const root = new URL("../public/", import.meta.url);
+  let install, ready;
+  const assets = new Set();
+  const self = {
+    addEventListener(type, handler) {
+      if (type === "install") install = handler;
+    },
+    skipWaiting() {}
+  };
+  const caches = {
+    async open() {
+      return {
+        async addAll(paths) {
+          for (const path of paths) {
+            await access(new URL(path.slice(1), root));
+            assets.add(path);
+          }
+        }
+      };
+    }
+  };
+  runInNewContext(workerScript, { self, caches });
+  install({ waitUntil(promise) { ready = promise; } });
+  await ready;
+  for (const file of await readdir(new URL("icons/cabin/", root))) {
+    if (file.endsWith(".webp")) assert.ok(assets.has("/icons/cabin/" + file), file);
+  }
+  for (const id of Object.keys(COVER_LABELS)) {
+    assert.ok(assets.has(`/icons/cabin/dish-${id}.webp`), id);
+  }
+  for (const id of Object.keys(FOOD_SHEETS)) {
+    assert.ok(assets.has(`/icons/food/${id}.webp`), id);
+  }
+  assert.ok(assets.has("/js/covers.js") && assets.has("/js/food-icons.js"));
+});
 
 function shareWorker() {
   const handlers = {};

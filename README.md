@@ -8,7 +8,19 @@
 
 每个家庭部署一套，菜谱、照片和账本都存在自己的服务器上。手机可以添加到主屏幕，电脑可以同时看菜单和清单。**图片识别可选**，不接 AI 也能点菜、买菜、手动管理冰箱。
 
-[本地体验](#本地体验) · [部署到自己的服务器](./SERVER_DEPLOY.md) · [手机买菜清单](./docs/shopping-mobile.png) · [电脑双栏](./docs/kitchen-desktop.png) · [配置图片识别](#冰箱拍照出入库)
+[本地体验](#本地体验) · [部署到自己的服务器](./SERVER_DEPLOY.md) · [手机买菜清单](./docs/shopping-mobile.png) · [电脑双栏](./docs/kitchen-desktop.png) · [配置图片识别](#冰箱拍照出入库) · [木屋插画](./docs/cabin-art.md)
+
+从[雪地小屋](./docs/login-mobile.png)进门，阿咩豹就在窗边炖菜。傍晚 6 点后再打开厨房，[窗外会亮起星星](./docs/evening-mobile.png)。点一下阿咩豹，听听它今天想说什么。
+
+安卓 v2.4.0 解锁后直接走进[阿咩豹的小木屋](./docs/lodge-preview.md)。点桌上的书看菜谱，点冰箱查库存，点木柜看常温食材。豹豹会在饭点翻书，入夜后趴在地毯上打盹。网页版保留原首页，地址后加 `?room=1` 就能体验小屋。
+
+<p align="center">
+  <img src="./docs/lodge-fridge.png" width="30%" alt="晨光里阿咩豹打开冰箱">
+  <img src="./docs/lodge-reminder.png" width="30%" alt="阿咩豹抱着菠菜提醒检查食材">
+  <img src="./docs/lodge-nap.png" width="30%" alt="阿咩豹趴在小木屋的地毯上打盹">
+</p>
+
+冰箱和好物按名称匹配 [113 枚食材图标](./docs/food-library.png)，没拍成品照的菜谱会从 [30 款封面](./docs/dish-library.png) 里挑一张。遇到家里特有的叫法，可以[手动挑图](./docs/food-art.md)，也能随时恢复自动。原有菜谱和库存无需重新导入。
 
 <p align="center">
   <img src="./docs/menu-mobile.png" width="30%" alt="手机菜单，点了番茄滑蛋肥牛">

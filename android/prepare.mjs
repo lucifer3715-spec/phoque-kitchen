@@ -7,7 +7,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 // Build only from static assets and portable modules. Never copy server data or secrets.
 export function prepare(out) {
   mkdirSync(join(out, 'server'), { recursive: true });
-  for (const name of ['js', 'css', 'icons', 'favicon.svg']) {
+  for (const name of ['js', 'css', 'icons', 'room', 'favicon.svg']) {
     cpSync(join(root, 'public', name), join(out, name), { recursive: true });
   }
   cpSync(join(root, 'android/web'), join(out, 'android'), { recursive: true });

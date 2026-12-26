@@ -1,5 +1,7 @@
 import { bytesToBase64 } from "./auth.js";
 import { createHash, randomUUID } from "node:crypto";
+import { isFoodIconId } from "../public/js/food-icons.js";
+import { isCoverId } from "../public/js/covers.js";
 import {
   CHINESE_NUM_MAP,
   FOOD_GROUPS,
@@ -124,6 +126,7 @@ export function normalizeFridgeItem(raw, now = new Date().toISOString()) {
   return {
     id: isValidEntityId(raw.id) ? String(raw.id) : generateFridgeItemId(),
     name,
+    ...(isFoodIconId(raw.iconId) ? { iconId: raw.iconId } : {}),
     zone,
     prepType,
     foodGroup,
@@ -156,6 +159,7 @@ export function normalizeFridgeLog(raw, now = new Date().toISOString()) {
     id: isValidEntityId(raw.id) ? String(raw.id) : generateFridgeLogId(),
     itemId: isValidEntityId(raw.itemId) ? String(raw.itemId) : "",
     name,
+    ...(isFoodIconId(raw.iconId) ? { iconId: raw.iconId } : {}),
     foodGroup,
     prepType,
     zone,
@@ -372,6 +376,7 @@ export function normalizeSourcingItem(item, now = new Date().toISOString()) {
   return {
     id,
     name,
+    ...(isFoodIconId(item.iconId) ? { iconId: item.iconId } : {}),
     category,
     channel: String(item.channel || "").trim().slice(0, 30),
     shopOrBrand: String(item.shopOrBrand || "").trim().slice(0, 80),
@@ -448,6 +453,7 @@ export function buildRecipeSummary(recipe) {
     seasonings: (recipe.seasonings || []).map((x) => x.name),
     status: recipe.status === "draft" ? "draft" : "complete",
     imagePath: recipe.imagePath || null,
+    ...(isCoverId(recipe.coverId) ? { coverId: recipe.coverId } : {}),
     notePreview: tips.length > 60 ? `${tips.slice(0, 60)}...` : tips,
     cookCount: Number.isFinite(recipe.cookCount) ? recipe.cookCount : 0,
     lastCookedAt: recipe.lastCookedAt || null,
@@ -781,6 +787,7 @@ async function readAllFridgeLogsAndStats(reader) {
 }
 
 function mergeFridgeItemFields(existing, incoming, now) {
+  if (incoming.iconId) existing.iconId = incoming.iconId;
   const round1 = (n) => Math.round(n * 10) / 10;
   const existGrams = Number.isFinite(existing.grams) && existing.grams > 0 ? existing.grams : null;
   const incGrams = Number.isFinite(incoming.grams) && incoming.grams > 0 ? incoming.grams : null;
@@ -847,6 +854,7 @@ function applyFridgeConsumption(fridge, payload, now) {
     id: generateFridgeLogId(),
     itemId: item.id,
     name: item.name,
+    ...(item.iconId ? { iconId: item.iconId } : {}),
     foodGroup: item.foodGroup,
     prepType: item.prepType,
     zone: item.zone,
@@ -1086,6 +1094,8 @@ export function createKitchenStore(driver) {
           const steps = normalizeSteps(input.steps);
           const tags = normalizeTagNames(input.tags);
           const tips = String(input.tips || "").trim();
+          // 旧客户端不发送 coverId 时保留原选择；显式清空则恢复自动配图。
+          const coverId = input.coverId === undefined ? existingRecipe?.coverId : input.coverId;
 
           let imagePath = existingRecipe ? existingRecipe.imagePath || null : null;
           const changes = [];
@@ -1128,6 +1138,7 @@ export function createKitchenStore(driver) {
             tips,
             status,
             imagePath,
+            ...(isCoverId(coverId) ? { coverId } : {}),
             cookCount: existingRecipe?.cookCount || 0,
             lastCookedAt: existingRecipe?.lastCookedAt || null,
             createdAt: existingRecipe?.createdAt || now,
@@ -1373,6 +1384,7 @@ export function createKitchenStore(driver) {
           const item = normalizeSourcingItem(
             {
               ...input,
+              iconId: input.iconId === undefined ? existing?.iconId : input.iconId,
               id: existing ? existing.id : generateSourcingId(),
               createdAt: existing ? existing.createdAt : now,
               updatedAt: now
@@ -1449,6 +1461,7 @@ export function createKitchenStore(driver) {
           let item = normalizeFridgeItem(
             {
               ...input,
+              iconId: input.iconId === undefined ? existing?.iconId : input.iconId,
               packBatch: existing?.packBatch,
               packGrams: existing?.packGrams,
               id: existing ? existing.id : generateFridgeItemId(),
@@ -1853,6 +1866,7 @@ export function createKitchenStore(driver) {
             {
               id: isValidEntityId(foundLog.itemId) ? foundLog.itemId : generateFridgeItemId(),
               name: foundLog.name,
+              iconId: foundLog.iconId,
               zone: foundLog.zone,
               prepType: foundLog.prepType,
               foodGroup: foundLog.foodGroup,
@@ -2206,6 +2220,7 @@ export function createKitchenStore(driver) {
               tips,
               status,
               imagePath,
+              ...(isCoverId(rawRec.coverId) ? { coverId: rawRec.coverId } : {}),
               cookCount: Number.isFinite(rawRec.cookCount) ? rawRec.cookCount : 0,
               lastCookedAt: rawRec.lastCookedAt || null,
               createdAt: rawRec.createdAt || now,

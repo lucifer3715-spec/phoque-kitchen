@@ -1,7 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -63,6 +63,22 @@ function phone(t) {
   }
   return { files, bridge };
 }
+
+test("安卓离线包带齐木屋模块、角色图集和昼夜背景", async () => {
+  const source = new URL("../public/room/", import.meta.url);
+  const target = path.join(dir, "room");
+  const room = await import(pathToFileURL(path.join(target, "room.js")));
+  assert.equal(typeof room.createCabin, "function");
+  const names = await readdir(source);
+  assert.deepEqual((await readdir(target)).sort(), names.sort());
+  for (const name of names) {
+    assert.deepEqual(await readFile(path.join(target, name)), await readFile(new URL(name, source)), name);
+  }
+  for (const file of ["lodge.webp", "lodge-tall.webp", "morning-wide.webp", "morning-tall.webp",
+    "ameibao.webp", "daily.webp", "icebox.webp"]) {
+    assert.ok(names.includes(file), file);
+  }
+});
 
 test("安卓空库首次设密，缺失值在 undefined 和 null 间切换也能重启解锁", async t => {
   const { bridge, files } = phone(t);
@@ -165,6 +181,44 @@ test("安卓断网写入、重启、并发修改和带图备份恢复", async t 
   assert.equal(restored.fridge.items[0].grams, 300);
   assert.equal((await api.getFridgeLedger()).logsPage.total, 1);
   assert.equal(files.get(recipe.imagePath), photo.toString("base64"));
+});
+
+test("手选插画随备份、旧版编辑和出库撤回保留，恢复自动时去掉编号", async t => {
+  phone(t);
+  const family = randomUUID();
+  await local.setupLocalPasswords(family);
+  local.installLocalApi();
+  await api.login(family);
+  const { recipe } = await api.createRecipe({ title: "妈妈的拿手菜", coverId: "wonton" });
+  const { item } = await api.createFridgeItem({ name: "小点心", iconId: "cake", grams: 200 });
+  const source = await api.createSourcing({ name: "店里招牌", iconId: "salmon" });
+  await api.updateRecipe(recipe.id, { title: "私房菜" });
+  await api.updateFridgeItem(item.id, { name: item.name, grams: 150 });
+  await api.updateSourcing(source.item.id, { name: "招牌" });
+  const backup = await api.exportFullBackupSmart();
+  assert.equal(backup.recipes[0].coverId, "wonton");
+  await api.importFullBackupSmart(backup, "replace");
+  const data = await api.bootstrap();
+  assert.equal(data.index.recipes[0].coverId, "wonton");
+  assert.equal(data.fridge.items[0].iconId, "cake");
+  assert.equal(data.sourcing.items[0].iconId, "salmon");
+  await api.consumeFridgeItem({ id: item.id, action: "eat" });
+  const log = (await api.getFridgeLedger()).logsPage.items[0];
+  assert.equal(log.iconId, "cake");
+  await api.undoFridgeLog(log.id);
+  assert.equal((await api.bootstrap()).fridge.items[0].iconId, "cake");
+  await api.updateRecipe(recipe.id, { title: recipe.title, coverId: null });
+  await api.updateSourcing(source.item.id, { name: "招牌", iconId: null });
+  await api.updateFridgeItem(item.id, { name: item.name, iconId: null });
+  const cleared = await api.exportFullBackupSmart();
+  assert.ok(!("coverId" in cleared.recipes[0]));
+  assert.ok(!("iconId" in cleared.fridge.items[0]));
+  assert.ok(!("iconId" in cleared.sourcing.items[0]));
+  cleared.recipes[0].coverId = "../bad";
+  cleared.fridge.items[0].iconId = "constructor";
+  await api.importFullBackupSmart(cleared, "replace");
+  assert.ok(!("coverId" in (await api.getRecipe(recipe.id)).recipe));
+  assert.ok(!("iconId" in (await api.bootstrap()).fridge.items[0]));
 });
 
 test("安卓版仅通过原生识别接口请求模型及图片，校验摘要、去重与撤销", async t => {

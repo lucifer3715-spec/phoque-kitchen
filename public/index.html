@@ -8,7 +8,7 @@
   />
   <title>阿咩豹的小厨房 · 私房菜谱</title>
   <meta name="description" content="格陵兰海豹幼崽阿咩豹帮你们守护每一道暖心私房菜谱与备料清单" />
-  <meta name="theme-color" content="#c3e2ef" />
+  <meta name="theme-color" content="#fff9ee" />
 
   <!-- iPhone / iOS PWA & 灵动岛全屏适配 -->
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -25,11 +25,11 @@
 <body>
   <!-- 密码解锁页 -->
   <main id="lock-screen" class="lock-screen hidden">
-    <div class="lock-sky-arch"></div>
+    <div class="cabin-exterior" aria-hidden="true"></div>
     <div class="lock-card">
-      <div id="lock-ameibao" class="lock-ameibao-wrap"></div>
+      <img class="lock-seal" src="/icons/cabin/heart.webp" width="100" height="100" alt="" />
       <h1 class="lock-title">阿咩豹的小厨房</h1>
-      <p class="lock-subtitle">两个人的菜谱，今天想吃什么？</p>
+      <p class="lock-subtitle">欢迎回家，今天想吃点什么？</p>
       <p id="lock-share" class="lock-subtitle hidden" role="status">
         用家庭密码解锁后继续清单入库
         <button type="button" id="cancel-share" class="mini-link-btn">取消分享</button>
@@ -41,6 +41,7 @@
             id="passcode-input"
             type="password"
             inputmode="text"
+            aria-label="厨房密码"
             autocomplete="current-password"
             placeholder="输入家庭密码或访客密码..."
             required
@@ -51,7 +52,7 @@
             class="icon-ghost-btn"
             aria-label="显示或隐藏密码"
           >
-            👁️
+            <svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12q10-15 20 0-10 15-20 0Z"/><circle cx="12" cy="12" r="3.5"/></svg>
           </button>
         </div>
         <p id="login-error" class="form-error hidden"></p>
@@ -67,14 +68,44 @@
 
   <!-- 主界面 -->
   <div id="app-shell" class="app-shell hidden">
-    <!-- 顶部冰海天窗 & iPhone 灵动岛适配区 -->
-    <header class="island-sky-header">
-      <div class="island-sky-inner">
+    <!-- 木屋顶栏，桌面导航与手机底部导航共用原有切换逻辑 -->
+    <header class="cabin-header">
+      <div class="cabin-inner">
         <div class="header-top-row">
           <div class="brand-cluster">
+            <img class="brand-seal" src="/icons/cabin/book.webp" width="48" height="48" alt="" />
             <span class="brand-name">阿咩豹的小厨房</span>
             <span id="sync-status" role="status" class="sync-status">同步中</span>
             <span id="guest-mode-badge" class="guest-badge guest-only hidden">访客</span>
+          </div>
+          <div class="desktop-section-tabs" role="tablist" aria-label="主视图切换">
+            <button
+              type="button"
+              class="section-tab-btn active"
+              data-desktop-tab="recipes"
+              role="tab"
+              aria-selected="true"
+            >
+              <svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-book"/></svg>私房菜谱
+            </button>
+            <button
+              type="button"
+              class="section-tab-btn family-only"
+              data-desktop-tab="fridge"
+              role="tab"
+              aria-selected="false"
+            >
+              <svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-fridge"/></svg>冰箱与统计 <span id="fridge-count-badge" class="tab-count-badge">0</span>
+            </button>
+            <button
+              type="button"
+              class="section-tab-btn"
+              data-desktop-tab="sourcing"
+              role="tab"
+              aria-selected="false"
+            >
+              <svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-shop"/></svg>买菜好物 <span id="sourcing-count-badge" class="tab-count-badge">0</span>
+            </button>
           </div>
           <div class="header-actions">
             <button
@@ -101,68 +132,25 @@
               class="mode-pill guest-only hidden"
               title="退出访客模式"
             >
-              🚪 退出
+              退出
             </button>
           </div>
         </div>
 
-        <!-- 灵动岛正下方：阿咩豹探头打招呼的小窝 -->
-        <div class="ameibao-island-nest">
+        <div class="cabin-scene">
           <button
             type="button"
             id="island-ameibao-btn"
-            class="ameibao-peek-trigger"
+            class="cabin-host"
             title="点一点阿咩豹"
-          >
-            <img class="header-ameibao" src="/favicon.svg#seal" width="100" height="100" alt="阿咩豹" />
-          </button>
-          <div class="speech-bubble" id="header-speech">
+            aria-label="和阿咩豹说说话"
+          ></button>
+          <div class="speech-bubble" id="header-speech" aria-live="polite">
             <span id="header-speech-text">阿咩豹正在整理小围裙…</span>
           </div>
         </div>
       </div>
-
-      <!-- 冰海蓝向暖奶油色画纸的波浪过渡 -->
-      <svg class="sky-wave" viewBox="0 0 1440 48" preserveAspectRatio="none" aria-hidden="true">
-        <path
-          d="M0,18 C180,44 360,2 540,22 C720,42 900,6 1080,24 C1260,42 1350,18 1440,20 L1440,48 L0,48 Z"
-          fill="var(--bg-cream)"
-        />
-      </svg>
     </header>
-
-    <!-- 桌面端主视图切换胶囊 -->
-    <div class="desktop-section-tabs-wrap">
-      <div class="desktop-section-tabs" role="tablist" aria-label="主视图切换">
-        <button
-          type="button"
-          class="section-tab-btn active"
-          data-desktop-tab="recipes"
-          role="tab"
-          aria-selected="true"
-        >
-          <svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-book"/></svg>私房菜谱
-        </button>
-        <button
-          type="button"
-          class="section-tab-btn family-only"
-          data-desktop-tab="fridge"
-          role="tab"
-          aria-selected="false"
-        >
-          <svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-fridge"/></svg>冰箱与统计 <span id="fridge-count-badge" class="tab-count-badge">0</span>
-        </button>
-        <button
-          type="button"
-          class="section-tab-btn"
-          data-desktop-tab="sourcing"
-          role="tab"
-          aria-selected="false"
-        >
-          <svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-shop"/></svg>买菜好物 <span id="sourcing-count-badge" class="tab-count-badge">0</span>
-        </button>
-      </div>
-    </div>
 
     <!-- 主体双栏 / 移动单栏区域 -->
     <main id="workspace-grid" class="workspace-grid">
@@ -191,7 +179,7 @@
           <button
             type="button"
             id="random-pick-btn"
-            class="btn btn-ice random-pick-btn"
+            class="btn random-pick-btn"
             title="让阿咩豹从当前菜单里随机抽一道"
           >
             <svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><g transform="rotate(-12 12 12)"><rect x="3" y="3" width="18" height="18" rx="5"/><path stroke-width="3.5" d="M8 8h.01M12 12h.01M16 16h.01"/></g></svg>今天吃啥
@@ -200,18 +188,15 @@
 
         <!-- 多标签筛选区 -->
         <div class="filter-section">
-          <div class="filter-chips-scroll" id="tag-filter-list"></div>
+          <div class="filter-strip">
+            <div class="filter-chips-scroll" id="tag-filter-list"></div>
+            <button type="button" class="expand-filters" id="toggle-tags-wrap-btn" aria-controls="tag-filter-list" aria-expanded="false" title="展开或收起菜谱标签">
+              <span>展开</span><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+          </div>
           <div class="filter-meta-row" id="filter-meta-row">
             <div class="filter-left-meta">
               <span id="recipe-count-label" class="muted-text">共 0 道菜</span>
-              <button
-                type="button"
-                id="toggle-tags-wrap-btn"
-                class="mini-pill-btn"
-                title="展开全部标签或收起为横向滑动"
-              >
-                ▾ 展开标签
-              </button>
               <button
                 type="button"
                 id="tag-logic-btn"
@@ -234,8 +219,14 @@
                 id="view-toggle-btn"
                 class="mini-pill-btn"
                 title="切换卡片或列表视图"
+                aria-label="列表视图"
+                aria-pressed="false"
               >
-                切换列表
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                  <path class="to-list" d="M1 2h3v2H1zM6 2h9v2H6zM1 7h3v2H1zM6 7h9v2H6zM1 12h3v2H1zM6 12h9v2H6z"/>
+                  <path class="to-grid" d="M1 1h6v6H1zM9 1h6v6H9zM1 9h6v6H1zM9 9h6v6H9z"/>
+                </svg>
+                <span>列表</span>
               </button>
               <button
                 type="button"
@@ -322,6 +313,7 @@
             </form>
             <div class="shopping-progress hidden" id="shopping-progress">
               <span id="shopping-count" aria-live="polite"></span>
+              <progress id="shopping-meter" aria-label="已买进度" value="0" max="1"></progress>
               <button id="pending-only-btn" type="button" class="mini-pill-btn" aria-pressed="false">只看待买</button>
             </div>
             <div class="muted-text hidden" id="pantry-incomplete">食材还没加载齐。<button type="button" id="retry-ingredients-btn" class="mini-link-btn">重试</button></div>
@@ -348,7 +340,7 @@
 
         <div class="search-toolbar">
           <div class="search-input-box">
-            <span class="search-icon">🔍</span>
+            <svg class="line-icon search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
             <input
               id="sourcing-search-input"
               type="search"
@@ -367,18 +359,15 @@
         </div>
 
         <div class="filter-section">
-          <div class="filter-chips-scroll" id="sourcing-filter-list"></div>
+          <div class="filter-strip">
+            <div class="filter-chips-scroll" id="sourcing-filter-list"></div>
+            <button type="button" class="expand-filters" id="sourcing-toggle-tags-wrap-btn" aria-controls="sourcing-filter-list" aria-expanded="false" title="展开或收起好物标签">
+              <span>展开</span><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+          </div>
           <div class="filter-meta-row">
             <div class="filter-left-meta">
               <span id="sourcing-count-label" class="muted-text">共 0 条好物记录</span>
-              <button
-                type="button"
-                id="sourcing-toggle-tags-wrap-btn"
-                class="mini-pill-btn"
-                title="展开全部标签或收起为横向滑动"
-              >
-                ▾ 展开标签
-              </button>
               <button
                 type="button"
                 id="sourcing-clear-filters-btn"
@@ -449,7 +438,12 @@
           </div>
 
           <div class="filter-section">
-            <div class="filter-chips-scroll" id="fridge-filter-list"></div>
+            <div class="filter-strip">
+              <div class="filter-chips-scroll" id="fridge-filter-list"></div>
+              <button type="button" class="expand-filters" id="fridge-toggle-tags-wrap-btn" aria-controls="fridge-filter-list" aria-expanded="false" title="展开或收起冰箱分类">
+                <span>展开</span><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+            </div>
             <div class="filter-meta-row">
               <div class="filter-left-meta">
                 <span id="fridge-count-label" class="muted-text">共 0 样在库食材</span>
@@ -551,6 +545,11 @@
     <!-- 手机端底部导航栏（含 iPhone Home Indicator 安全区适配） -->
     <svg width="0" height="0" style="position:absolute" aria-hidden="true">
       <defs>
+        <path id="icon-check" d="M4 12l5 5L20 6"/>
+        <path id="icon-portion" d="M11 3a9 9 0 1 0 10 10H11zM15 3v6h6a8 8 0 0 0-6-6Z"/>
+        <path id="icon-edit" d="m4 15-1 6 6-1L21 8q2-2 0-4l-1-1q-2-2-4 0zM14 5l5 5"/>
+        <path id="icon-bin" d="M3 6h18M9 6V3h6v3M5 6l1 14q0 1 2 1h8q2 0 2-1l1-14m-9 4v7m4-7v7"/>
+        <path id="icon-copy" d="M9 8h10q2 0 2 2v10q0 2-2 2H9q-2 0-2-2V10q0-2 2-2Zm7-4q0-2-2-2H5q-2 0-2 2v11"/>
         <path id="nav-book" d="M12 6C9 4 5 4 2 5v15c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v15M6 9h2m8 0h2"/>
         <path id="nav-heart" d="M12 21C8 18 2 14 2 8.5 2 2 9 1 12 6c3-5 10-4 10 2.5C22 14 16 18 12 21Z"/>
         <path id="nav-fridge" d="M5 5q0-3 3-3h8q3 0 3 3v13q0 3-3 3H8q-3 0-3-3zM5 10h14M8 6v1m0 6v3m0 5v1m8-1v1"/>
@@ -613,7 +612,7 @@
         <!-- 整段粘贴智能拆菜 -->
         <div class="smart-paste-card">
           <div class="field-label-row">
-            <span class="field-label">🪄 整段粘贴智能拆菜</span>
+            <span class="field-label"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-copy"/></svg> 整段粘贴智能拆菜</span>
             <button type="button" id="toggle-smart-recipe-paste" class="mini-pill-btn">展开粘贴</button>
           </div>
           <div id="smart-recipe-paste-box" class="batch-paste-box hidden" style="margin-top:8px;">
@@ -630,29 +629,6 @@
           </div>
         </div>
 
-        <!-- 成品图上传与压缩预览 -->
-        <div class="photo-upload-card">
-          <input
-            id="recipe-photo-input"
-            type="file"
-            accept="image/*"
-            class="sr-only"
-          />
-          <div id="photo-preview-area" class="photo-preview-area">
-            <div class="photo-placeholder-inner">
-              <span class="photo-icon">📷</span>
-              <span>点击选图、拖拽照片到这里，或按 Ctrl+V 直接粘贴截图（自动压缩）</span>
-            </div>
-          </div>
-          <div class="photo-actions-row">
-            <label for="recipe-photo-input" class="btn btn-ice btn-sm">选择成品照</label>
-            <span id="photo-size-info" class="muted-text"></span>
-            <button type="button" id="remove-photo-btn" class="mini-link-btn danger hidden">
-              移除照片
-            </button>
-          </div>
-        </div>
-
         <!-- 菜名与待补全开关 -->
         <div class="field-group">
           <label class="field-label" for="editor-title">菜名 *</label>
@@ -665,8 +641,27 @@
           />
           <label class="checkbox-inline">
             <input id="editor-draft-checkbox" type="checkbox" />
-            <span>先标记为“待补全”（先存菜名/照片，有空再补用料做法）</span>
+            <span>标记为「待补全」，稍后再写用料和做法</span>
           </label>
+        </div>
+
+        <!-- 成品图上传与压缩预览 -->
+        <div class="photo-upload-card">
+          <input
+            id="recipe-photo-input"
+            type="file"
+            accept="image/*"
+            class="sr-only"
+          />
+          <button type="button" id="photo-preview-area" class="photo-preview-area" aria-label="选择或替换成品照片"></button>
+          <div class="photo-actions-row">
+            <label for="recipe-photo-input" class="btn btn-ice btn-sm">选择成品照</label>
+            <button type="button" id="choose-cover-btn" class="btn btn-ghost btn-sm" aria-expanded="false" aria-controls="cover-options">挑选插画</button>
+            <button type="button" id="auto-cover-btn" class="mini-link-btn hidden">恢复自动</button>
+            <button type="button" id="remove-photo-btn" class="mini-link-btn danger hidden">移除照片</button>
+            <span id="photo-size-info" class="muted-text"></span>
+          </div>
+          <div id="cover-options" class="cover-options hidden" role="group" aria-label="手绘封面"></div>
         </div>
 
         <!-- 多标签分类 -->
@@ -806,7 +801,10 @@
 
       <form id="sourcing-editor-form" class="editor-form">
         <div class="field-group">
-          <label class="field-label" for="sourcing-name">食材 / 调料名称 *</label>
+          <div class="food-picker-heading">
+            <label class="field-label" for="sourcing-name">食材 / 调料名称 *</label>
+            <button type="button" class="food-picker-toggle" id="sourcing-icon-toggle" aria-expanded="false" aria-controls="sourcing-icons"></button>
+          </div>
           <input
             id="sourcing-name"
             type="text"
@@ -814,6 +812,7 @@
             placeholder="例如：牛腱子、匈牙利红甜椒粉、薄盐生抽"
             required
           />
+          <div class="food-picker hidden" role="group" aria-label="食材图标" id="sourcing-icons"></div>
         </div>
 
         <div class="field-group">
@@ -932,7 +931,10 @@
 
       <form id="fridge-editor-form" class="editor-form">
         <div class="field-group">
-          <label class="field-label" for="fridge-name">食材名称 *</label>
+          <div class="food-picker-heading">
+            <label class="field-label" for="fridge-name">食材名称 *</label>
+            <button type="button" class="food-picker-toggle" id="fridge-icon-toggle" aria-expanded="false" aria-controls="fridge-icons"></button>
+          </div>
           <input
             id="fridge-name"
             type="text"
@@ -940,6 +942,7 @@
             placeholder="例如：卤牛腱子、菠菜、肥牛卷、贝贝南瓜"
             required
           />
+          <div class="food-picker hidden" role="group" aria-label="食材图标" id="fridge-icons"></div>
           <div id="fridge-merge-hint" class="fridge-merge-hint hidden"></div>
         </div>
 

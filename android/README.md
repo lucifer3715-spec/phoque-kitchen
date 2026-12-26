@@ -2,6 +2,14 @@
 
 在手机上下载 [Ameibao-Kitchen.apk](https://github.com/lucifer3715-spec/phoque-kitchen/releases/latest/download/Ameibao-Kitchen.apk) 并打开安装。[发布页](https://github.com/lucifer3715-spec/phoque-kitchen/releases/latest) 提供对应版本的源码和 SHA-256 校验文件。最低系统版本为 Android 8.0，需使用支持 Web Crypto、randomUUID 和 structuredClone 的系统 WebView。若提示版本过旧，请更新 Android 系统 WebView 或 Chrome。
 
+## 更新与小屋导航
+
+已安装本仓库发布版时，先在「厨房」导出完整图文备份，再直接打开新版 APK 覆盖安装。保留旧应用及其数据，不要先卸载。v2.4.0 沿用原有包名和签名，本机库无需重新导入。
+
+解锁后会进入[阿咩豹的小木屋](../docs/lodge-preview.md)。点书打开菜谱，点冰箱看全部库存，点木柜查常温食材。点左上角的太阳或月亮可预览午间、深夜，再点一次恢复本地时间。右上角可以暂停动画或隐藏路标。
+
+进入菜谱后，底部「厨房」可打开本机设置和备份功能。系统返回键先关闭弹窗，再回小屋，在小屋按返回键可将应用切到后台。从相册分享图片会直接进入清单入库，仍需手动确认识别。
+
 ## 第一次使用
 
 1. 设置家庭密码，可另设访客密码。访客只读菜谱和好物。家庭用户可在「厨房 → 设置家庭和访客密码」修改，访客密码留空则关闭访客访问。请记住家庭密码，本机没有在线找回功能。

@@ -63,8 +63,9 @@ try {
   sign("verify", "--verbose", "--print-certs", "signed.apk");
   run(join(tools, "zipalign"), "-c", "4", "signed.apk");
   const entries = execFileSync(java("jar"), ["tf", "signed.apk"], { cwd: work, encoding: "utf8" }).split(/\r?\n/);
+  const roomFiles = readdirSync(join(root, "../public/room")).map(name => "assets/room/" + name);
   if (entries.some(path => path.includes("\\")) ||
-      !["assets/index.html", "assets/android/boot.js", "assets/js/app.js", "classes.dex"].every(path => entries.includes(path))) {
+      !["assets/index.html", "assets/android/boot.js", "assets/js/app.js", "classes.dex", ...roomFiles].every(path => entries.includes(path))) {
     throw Error("APK 资源路径异常");
   }
   cpSync(join(work, "signed.apk"), apk);

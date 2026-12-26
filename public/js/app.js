@@ -11,6 +11,8 @@ import {
 } from "./api.js";
 import { getAmeibaoSvg, nextAmeibaoQuote, renderAmeibao } from "./ameibao.js";
 import { buildStockGuide, compareStockMatches, recipeCover, shoppingProgress, stockHint } from "./menu.js";
+import { COVER_LABELS, isCoverId } from "./covers.js";
+import { FOOD_ICON_GROUPS, foodIcon, foodIconKey, foodIconGroup, foodIconLabel, isFoodIconId } from "./food-icons.js";
 import { bindFridgeScanner } from "./fridge-scan.js";
 import { groupPackages } from "./scan-matching.js";
 import {
@@ -43,6 +45,7 @@ import {
 } from "./cooking-assistant.js";
 
 const android = window.KitchenNative;
+let cabinPreview;
 const CHEF_PREF_STORAGE = "ameibao_chef_pref_v1";
 const FRIDGE_VIEW_PREF_STORAGE = "ameibao_fridge_view_pref_v1";
 const SILENT_SYNC_INTERVAL_MS = 5000;
@@ -99,13 +102,11 @@ const state = {
   selectedTags: new Set(),
   tagLogic: "and",
   specialFilter: "all",
-  tagsWrapped: false,
   pantryGroupMode: "type",
   pendingOnly: false,
   sourcingSearch: "",
   sourcingFilter: "all",
   sourcingViewMode: "card",
-  sourcingTagsWrapped: false,
   fridgeSubtab: "stock",
   fridgeSearch: "",
   fridgeFilter: "all",
@@ -133,6 +134,7 @@ const state = {
     id: null,
     dirty: false,
     tags: new Set(),
+    coverId: null,
     imageBase64: null,
     imageExt: "jpg",
     existingImagePath: null,
@@ -314,17 +316,24 @@ function showCelebration(mood, title, sub) {
 
 function setSpeechBubble(text) {
   const el = document.getElementById("header-speech-text");
-  if (el) el.textContent = text;
+  if (el && el.textContent !== text) el.textContent = text;
+}
+
+function updateCabinLight() {
+  const hour = new Date().getHours();
+  document.getElementById("app-shell").classList.toggle("evening", hour >= 18 || hour < 6);
+  return hour;
 }
 
 function updateDefaultSpeech() {
+  const hour = updateCabinLight();
   const total = state.index.recipes.length;
   if (state.role === "guest") {
     const srcCount = state.sourcing.items.length;
     setSpeechBubble(
       srcCount > 0
-        ? `欢迎来做客！这里收录了 ${total} 道私房菜和 ${srcCount} 条买菜心得～`
-        : `欢迎来做客！阿咩豹正守着 ${total} 道私房菜谱呢～`
+        ? `欢迎来做客！这里有 ${total} 道菜和 ${srcCount} 条买菜心得。`
+        : `欢迎来做客！来翻翻这 ${total} 道私房菜吧。`
     );
     return;
   }
@@ -334,15 +343,18 @@ function updateDefaultSpeech() {
     (item) => computeFreshnessStatus(item).level === "urgent"
   ).length;
   if (wishCount > 0) {
-    setSpeechBubble(`点了 ${wishCount} 道菜，记得一起买菜呀！`);
+    setSpeechBubble(`点好 ${wishCount} 道菜啦，一起去买菜吧！`);
   } else if (urgentCount > 0) {
-    setSpeechBubble(`冰箱里有 ${urgentCount} 样放久了，记得检查。`);
+    setSpeechBubble(`冰箱里有 ${urgentCount} 样食材待检查。`);
   } else if (total === 0) {
-    setSpeechBubble("今天，你们想吃点什么？");
+    setSpeechBubble("小厨房开张啦！先记哪道菜呢？");
   } else if (drafts > 0 && state.chefMode) {
-    setSpeechBubble(`阿咩豹守着 ${total} 道菜啦，还有 ${drafts} 道待补全哦～`);
+    setSpeechBubble(`小本本里有 ${total} 道菜，还有 ${drafts} 道待补全。`);
   } else {
-    setSpeechBubble("今天，你们想吃点什么？");
+    if (hour >= 5 && hour < 10) setSpeechBubble("早呀，今天想吃点什么？");
+    else if (hour >= 17 && hour < 21) setSpeechBubble("回来啦，晚饭想吃点什么？");
+    else if (hour >= 21 || hour < 5) setSpeechBubble("夜深啦，想吃碗热汤面吗？");
+    else setSpeechBubble("今天，你们想吃点什么？");
   }
 }
 
@@ -428,7 +440,7 @@ function androidBack() {
     return true;
   }
   const id = MODAL_STACK_ORDER.find((id) => !document.getElementById(id).classList.contains("hidden"));
-  if (!id) return false;
+  if (!id) return cabinPreview?.back() ?? false;
   attemptCloseModal(id);
   return true;
 }
@@ -506,6 +518,7 @@ async function receiveAndroidShares() {
 }
 
 function renderLockScreen() {
+  cabinPreview?.lock();
   syncGeneration += 1;
   tabScroll.clear();
   state.editingNoteRecipeId = null;
@@ -518,7 +531,6 @@ function renderLockScreen() {
   cookingTimers.clearAll();
   document.getElementById("lock-screen").classList.remove("hidden");
   document.getElementById("app-shell").classList.add("hidden");
-  document.getElementById("lock-ameibao").innerHTML = '<img src="/favicon.svg#seal" width="152" height="152" alt="阿咩豹" />';
   document.getElementById("lock-hint").classList.toggle("hidden", !state.guestEnabled);
   document.getElementById("lock-share").classList.toggle("hidden", !sharedOrder);
   document.getElementById("passcode-input").placeholder = state.guestEnabled ? "家庭密码或访客密码" : "家庭密码";
@@ -538,13 +550,12 @@ function renderLockScreen() {
 }
 
 function renderAppShell() {
-  const lockSeal = document.getElementById("lock-ameibao");
-  if (lockSeal) lockSeal.innerHTML = "";
   document.getElementById("lock-screen").classList.add("hidden");
   document.getElementById("app-shell").classList.remove("hidden");
   applyRoleUi();
   applyChefModeUi();
   renderAll();
+  cabinPreview?.enter(state.role, !sharedOrder && !location.hash.startsWith("#recipe/"));
   openPendingShare();
 }
 
@@ -554,6 +565,7 @@ function openPendingShare() {
     const order = sharedOrder;
     sharedOrder = null;
     if (state.role === "family") {
+      cabinPreview?.leave();
       switchMobileTab("fridge");
       fridgeScanner.openSharedOrder(order);
     } else {
@@ -604,6 +616,7 @@ function applyRoleUi() {
 }
 
 function syncMobilePanes() {
+  cabinPreview?.pane(state.mobileTab);
   document.getElementById("app-shell").dataset.pane = state.mobileTab;
   document
     .getElementById("catalog-pane")
@@ -652,6 +665,19 @@ function getTagMeta(tagName) {
       color: "sky"
     }
   );
+}
+
+function lineIcon(id) {
+  return `<svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#${id}"/></svg>`;
+}
+
+function tagIcon(tag) {
+  const symbol = tag.emoji || "🏷️";
+  if (symbol === "🏷️" || symbol === "🍽️") return foodIcon(tag.name) || symbol;
+  if (["肉菜🍖", "素菜🥬", "快手下饭🍚", "主食面点🍜", "甜点小食🍮"].includes(tag.name + symbol)) {
+    return foodIcon(tag.name) || symbol;
+  }
+  return escapeHtml(symbol);
 }
 
 function queryMatchesIngredientText(text, q, qCanon) {
@@ -797,7 +823,7 @@ function renderFilterChips() {
     chips.push(
       `<button type="button" class="tag-chip ${active ? "active" : ""}" data-tag-filter="${escapeHtml(
         tag.name
-      )}">${escapeHtml(tag.emoji || "🏷️")} ${escapeHtml(
+      )}">${tagIcon(tag)} ${escapeHtml(
         tag.name
       )} <span class="tag-chip-count">${count}</span></button>`
     );
@@ -817,6 +843,14 @@ function renderFilterChips() {
   document.getElementById("clear-filters-btn").classList.toggle("hidden", !hasFilters);
 }
 
+function recipeThumbnail(recipe) {
+  const src = recipe.imagePath
+    ? buildImageUrl(recipe.imagePath)
+    : `/icons/cabin/dish-${recipeCover(recipe)}.webp`;
+  const alt = recipe.imagePath ? recipe.title : "";
+  return `<img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}" loading="lazy" decoding="async" />`;
+}
+
 function renderRecipeGrid(append = false) {
   const container = document.getElementById("recipe-list-container");
   container.classList.toggle("list-mode", state.viewMode === "list");
@@ -826,6 +860,7 @@ function renderRecipeGrid(append = false) {
   const start = append ? container.childElementCount : 0;
   if (append) recipeLimit += RECIPE_PAGE_SIZE;
   const filtered = getFilteredRecipes();
+  cabinPreview?.suggest("catalog", filtered, state.search.trim() ? "search" : state.specialFilter);
   const guide = getStockGuide();
   const byStock = state.specialFilter === "fridge";
   document.getElementById("stock-guide-note").classList.toggle("hidden", !byStock);
@@ -840,20 +875,20 @@ function renderRecipeGrid(append = false) {
       state.role === "family"
         ? `
           <div class="empty-state-actions">
-            <button type="button" class="btn btn-ice" id="empty-seed-btn">✨ 放入 3 道示例菜</button>
-            <button type="button" class="btn btn-primary" id="empty-add-btn">🍳 记第一道菜</button>
+            <button type="button" class="btn btn-ice" id="empty-seed-btn">放入 3 道示例菜</button>
+            <button type="button" class="btn btn-primary" id="empty-add-btn">＋ 记第一道菜</button>
           </div>
         `
-        : '<p class="muted-text">主人还没有录入菜谱哦～</p>';
+        : "";
 
     container.innerHTML = `
       <div class="empty-state-card">
-        <div>${getAmeibaoSvg({ mood: "empty", size: 120 })}</div>
-        <h3>小厨房还没有录入菜谱呢</h3>
+        <img class="empty-seal" src="/icons/cabin/book.webp" alt="" />
+        <h3>菜谱的第一页还空着呢</h3>
         <p class="muted-text">${
           state.role === "family"
-            ? "可以先让阿咩豹摆上 3 道示例菜试试手感和想吃清单，或者直接开始记第一道菜！"
-            : "等主人把私房拿手菜记上来，再来一起看看呀～"
+            ? "记下你们最爱的一道菜，或先用示例菜试试点菜。"
+            : "等主人写下拿手菜，再来一起翻翻吧。"
         }</p>
         ${emptyActions}
       </div>
@@ -864,8 +899,8 @@ function renderRecipeGrid(append = false) {
   if (filtered.length === 0) {
     container.innerHTML = `
       <div class="empty-state-card">
-        <div>${getAmeibaoSvg({ mood: "empty", size: 112 })}</div>
-        <h3>阿咩豹翻遍小本本也没找到匹配的菜</h3>
+        <img class="empty-seal" src="/icons/cabin/book.webp" alt="" />
+        <h3>小本本里没找到这道菜</h3>
         <p class="muted-text">换个食材关键词试试，或者重置筛选看看全部菜谱～</p>
         <div class="empty-state-actions">
           <button type="button" class="btn btn-ice" id="empty-reset-btn">查看全部菜谱</button>
@@ -882,22 +917,12 @@ function renderRecipeGrid(append = false) {
   const markup = filtered.slice(start, recipeLimit)
     .map((rec) => {
       const inWish = wishlistSet.has(rec.id);
-      const cover = rec.imagePath ? null : recipeCover(rec);
-      const imgHtml = rec.imagePath
-        ? `<img src="${escapeHtml(buildImageUrl(rec.imagePath))}" alt="${escapeHtml(
-            rec.title
-          )}" loading="lazy" decoding="async" />`
-        : `<div class="recipe-cover-fallback" data-cover="${cover}" aria-hidden="true">
-             <svg viewBox="0 0 160 112"><use href="/icons/dishes.svg#${cover}"/></svg>
-           </div>`;
 
       const tagHtml = (rec.tags || [])
         .slice(0, 3)
         .map((tagName) => {
           const meta = getTagMeta(tagName);
-          return `<span class="mini-tag color-${escapeHtml(meta.color || "sky")}">${escapeHtml(
-            meta.emoji || ""
-          )} ${escapeHtml(tagName)}</span>`;
+          return `<span class="mini-tag color-${escapeHtml(meta.color || "sky")}">${tagIcon(meta)} ${escapeHtml(tagName)}</span>`;
         })
         .join("");
       const extraTags =
@@ -920,7 +945,7 @@ function renderRecipeGrid(append = false) {
       return `
         <article class="recipe-card" data-open-recipe="${escapeHtml(rec.id)}">
           <div class="recipe-card-media">
-            ${imgHtml}
+            ${recipeThumbnail(rec)}
             ${rec.status === "draft" ? '<span class="card-badge-draft">📝 待补全</span>' : ""}
             ${
               isFamily
@@ -931,7 +956,7 @@ function renderRecipeGrid(append = false) {
                     aria-pressed="${inWish}"
                     aria-label="${inWish ? "已在想吃清单" : "加入想吃清单"}"
                   >
-                    ${inWish ? "♥ 想吃" : "♡ 想吃"}
+                    <svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-heart"/></svg>想吃
                   </button>`
                 : ""
             }
@@ -1053,6 +1078,7 @@ function buildSourcingShopCounts(sourcingItems) {
 }
 
 function renderWishlistPane() {
+  cabinPreview?.suggest("wishlist", state.wishlist.items);
   if (state.role !== "family") return;
 
   const items = state.wishlist.items || [];
@@ -1078,19 +1104,17 @@ function renderWishlistPane() {
   }
   if (items.length === 0) {
     dishesEl.innerHTML = `
-      <div class="muted-text" style="padding: 12px 4px; text-align: center;">
+      <div class="muted-text empty-wishes">
+        <img src="/icons/cabin/heart.webp" width="96" height="96" alt="" />
         在菜单点 <strong>♡ 想吃</strong>，${android ? "就能把菜加到这里" : "两个人都能看到"}。
       </div>
     `;
   } else {
     const quickWishNotes = ["今晚吃", "明天做", "周末大餐", "带饭便当", "少油少辣"];
+    const recipesById = new Map(state.index.recipes.map((recipe) => [recipe.id, recipe]));
     dishesEl.innerHTML = items
       .map((item) => {
-        const thumb = item.imagePath
-          ? `<img src="${escapeHtml(buildImageUrl(item.imagePath))}" alt="${escapeHtml(
-              item.title
-            )}" />`
-          : '<img src="/favicon.svg" width="42" height="42" alt="" />';
+        const thumb = recipeThumbnail(recipesById.get(item.recipeId) || item);
 
         const isEditingNote = state.editingNoteRecipeId === item.recipeId;
         const note = draft?.dataset.noteInput === item.recipeId ? draft.value : item.note;
@@ -1161,6 +1185,9 @@ function renderWishlistPane() {
   const incomplete = ingredients.missingRecipeIds.length > 0;
   document.getElementById("shopping-progress").classList.toggle("hidden", !hasAnyPantry);
   document.getElementById("shopping-count").textContent = `待买 ${merged.pending} / ${merged.total} 样`;
+  const meter = document.getElementById("shopping-meter");
+  meter.max = merged.total || 1;
+  meter.value = merged.total - merged.pending;
   const pendingButton = document.getElementById("pending-only-btn");
   pendingButton.classList.toggle("active", state.pendingOnly);
   pendingButton.setAttribute("aria-pressed", String(state.pendingOnly));
@@ -1237,7 +1264,7 @@ function renderWishlistPane() {
             <button type="button" aria-pressed="${checked}" aria-label="${escapeHtml(g.name)}已备好" class="pantry-checkbox">${checked ? "✓" : ""}</button>
             <div class="pantry-item-text">
               <div class="pantry-item-top">
-                <span class="pantry-item-name">${escapeHtml(g.name)}</span>
+                <span class="pantry-item-name">${foodIcon(g.name, isMainGroup ? "" : "seasoning", topFridge?.iconId || srcMatch?.iconId)}${escapeHtml(g.name)}</span>
                 <span class="pantry-item-amount">${escapeHtml(g.totalText)}</span>
               </div>
               <div class="pantry-item-sources">${escapeHtml(g.detailText)}</div>
@@ -1295,7 +1322,7 @@ function renderWishlistPane() {
                 <button type="button" aria-pressed="${Boolean(c.checked)}" aria-label="${escapeHtml(c.text)}已备好" class="pantry-checkbox">${c.checked ? "✓" : ""}</button>
                 <div class="pantry-item-text">
                   <div class="pantry-item-top">
-                    <span class="pantry-item-name">${escapeHtml(c.text)}</span>
+                    <span class="pantry-item-name">${foodIcon(c.text)}${escapeHtml(c.text)}</span>
                     <button type="button" class="mini-link-btn danger" data-remove-custom="${escapeHtml(
                       c.id
                     )}">删</button>
@@ -1428,9 +1455,9 @@ function renderSourcingView() {
     const baseFilters = [
       { key: "all", label: `全部 (${items.length})` },
       { key: "must", label: "⭐ 无限回购" },
-      { key: "cat:main", label: "🥩 好食材" },
-      { key: "cat:seasoning", label: "🧂 好调料" },
-      { key: "cat:other", label: "🧀 干货其他" }
+      { key: "cat:main", icon: foodIcon("牛肉"), label: "好食材" },
+      { key: "cat:seasoning", icon: foodIcon("盐"), label: "好调料" },
+      { key: "cat:other", icon: foodIcon("坚果"), label: "干货其他" }
     ];
     const channelFilters = channels.map((ch) => ({
       key: `chan:${ch}`,
@@ -1438,7 +1465,7 @@ function renderSourcingView() {
     }));
     const tagFilters = customTags.map((tag) => ({
       key: `tag:${tag}`,
-      label: `🏷️ ${tag}`
+      icon: foodIcon(tag) || "🏷️", label: tag
     }));
     const activeShopFilter = state.sourcingFilter.startsWith("shop:")
       ? [{ key: state.sourcingFilter, label: `🏪 ${state.sourcingFilter.slice(5)}` }]
@@ -1454,15 +1481,16 @@ function renderSourcingView() {
         (f) =>
           `<button type="button" class="tag-chip ${
             state.sourcingFilter === f.key ? "active" : ""
-          }" data-src-filter="${escapeHtml(f.key)}">${escapeHtml(f.label)}</button>`
+          }" data-src-filter="${escapeHtml(f.key)}">${f.icon || ""}${escapeHtml(f.label)}</button>`
       )
       .join("");
   }
 
   const filtered = getFilteredSourcingItems();
+  cabinPreview?.suggest("sourcing", filtered);
   const countLabel = document.getElementById("sourcing-count-label");
   if (countLabel) {
-    countLabel.textContent = `显示 ${filtered.length} / ${items.length} 条好物记录`;
+    countLabel.textContent = filtered.length === items.length ? `共 ${items.length} 条好物` : `${filtered.length} / ${items.length} 条好物`;
   }
   const hasFilters = Boolean(state.sourcingSearch.trim()) || state.sourcingFilter !== "all";
   document
@@ -1476,11 +1504,11 @@ function renderSourcingView() {
     listEl.className = "sourcing-grid";
     listEl.innerHTML = `
       <div class="empty-state-card">
-        <div>${getAmeibaoSvg({ mood: "empty", size: 112 })}</div>
-        <h3>还没有记录买菜好物渠道哦</h3>
+        <img class="empty-seal" src="/icons/cabin/basket.webp" alt="" />
+        <h3>菜篮子里还没有好物</h3>
         <p class="muted-text">${
           state.role === "family"
-            ? "记录经常回购的好食材、好调料是从山姆、盒马、淘宝还是菜市场哪家摊位买的，支持自定义标签与按店凑单！"
+            ? "记下喜欢的食材、调料和常去的店，下次就能按店凑单。"
             : "主人还没有整理买菜好物渠道心得呢～"
         }</p>
         ${
@@ -1497,7 +1525,7 @@ function renderSourcingView() {
     listEl.className = "sourcing-grid";
     listEl.innerHTML = `
       <div class="empty-state-card">
-        <div>${getAmeibaoSvg({ mood: "empty", size: 108 })}</div>
+        <img class="empty-seal" src="/icons/cabin/basket.webp" alt="" />
         <h3>没有找到匹配的买菜好物</h3>
         <p class="muted-text">换个渠道、标签或名称关键词试试吧～</p>
         <div class="empty-state-actions">
@@ -1544,19 +1572,19 @@ function renderSourcingView() {
           }
           <button type="button" class="mini-pill-btn" data-copy-sourcing="${escapeHtml(
             item.id
-          )}">📋 复制信息</button>
+          )}">${lineIcon("icon-copy")} 复制信息</button>
           ${
             isFamily
               ? `<button type="button" class="mini-pill-btn" data-src-to-pantry="${escapeHtml(
                   item.id
-                )}">🧺 顺手加购</button>`
+                )}">${lineIcon("nav-shop")} 顺手加购</button>`
               : ""
           }
           ${
             showSearchRecipe
               ? `<button type="button" class="mini-pill-btn" data-search-recipe-from-src="${escapeHtml(
                   item.name
-                )}">🍳 搜相关菜谱</button>`
+                )}">${lineIcon("nav-book")} 找菜谱</button>`
               : ""
           }
         </div>
@@ -1566,10 +1594,10 @@ function renderSourcingView() {
               <div class="sourcing-action-right">
                 <button type="button" class="mini-link-btn" data-edit-sourcing="${escapeHtml(
                   item.id
-                )}">✏️ 编辑</button>
+                )}">${lineIcon("icon-edit")} 编辑</button>
                 <button type="button" class="mini-link-btn danger" data-delete-sourcing="${escapeHtml(
                   item.id
-                )}">🗑️ 删除</button>
+                )}">${lineIcon("icon-bin")} 删除</button>
               </div>
             `
             : ""
@@ -1598,18 +1626,18 @@ function renderSourcingView() {
               </div>
               <button type="button" class="btn btn-ice btn-sm" data-copy-shop-bundle="${escapeHtml(
                 grp.key
-              )}">📋 复制本店凑单清单</button>
+              )}">${lineIcon("icon-copy")} 复制本店凑单清单</button>
             </div>
             <div class="sourcing-group-items">
               ${grp.items
                 .map((item) => {
                   const rm = ratingMeta[item.rating] || ratingMeta.must;
-                  const emoji = catEmoji[item.category] || "🛒";
+                  const icon = foodIcon(item.name, item.category, item.iconId) || catEmoji[item.category] || "🛒";
                   return `
                     <article class="sourcing-group-item">
                       <div class="sourcing-card-top">
                         <div class="sourcing-card-title-row">
-                          <h4 class="sourcing-card-title">${emoji} ${escapeHtml(item.name)}</h4>
+                          <h4 class="sourcing-card-title">${icon} ${escapeHtml(item.name)}</h4>
                           <span class="sourcing-rating-badge ${rm.cls}">${rm.label}</span>
                         </div>
                         ${
@@ -1650,14 +1678,14 @@ function renderSourcingView() {
   listEl.innerHTML = filtered
     .map((item) => {
       const rm = ratingMeta[item.rating] || ratingMeta.must;
-      const emoji = catEmoji[item.category] || "🛒";
+      const icon = foodIcon(item.name, item.category, item.iconId) || catEmoji[item.category] || "🛒";
       const shopKey = getSourcingShopKey(item, "shop");
       const shopTotal = shopCounts.get(shopKey) || 0;
       return `
         <article class="sourcing-card">
           <div class="sourcing-card-top">
             <div class="sourcing-card-title-row">
-              <h3 class="sourcing-card-title">${emoji} ${escapeHtml(item.name)}</h3>
+              <h3 class="sourcing-card-title">${icon} ${escapeHtml(item.name)}</h3>
               <span class="sourcing-rating-badge ${rm.cls}">${rm.label}</span>
             </div>
             ${
@@ -1871,6 +1899,7 @@ function renderFridgeView() {
     ?.classList.toggle("hidden", state.fridgeSubtab !== "stats");
 
   if (state.fridgeSubtab === "stats") {
+    cabinPreview?.suggest("fridge", [], "stats");
     renderFridgeStatsView();
     if (state.fridgeLedgerDirty || !state.fridgeLedgerData) {
       loadFridgeLedger();
@@ -1930,7 +1959,8 @@ function renderFridgeView() {
       .filter(([key]) => (groupCounts.get(key) || 0) > 0)
       .map(([key, meta]) => ({
         key: `grp:${key}`,
-        label: `${meta.emoji} ${meta.label} (${groupCounts.get(key)})`
+        icon: foodIcon("", key) || meta.emoji,
+        label: `${meta.label} (${groupCounts.get(key)})`
       }));
 
     const filters = [
@@ -1944,12 +1974,13 @@ function renderFridgeView() {
         (f) =>
           `<button type="button" class="tag-chip ${
             state.fridgeFilter === f.key ? "active" : ""
-          }" data-frg-filter="${escapeHtml(f.key)}">${escapeHtml(f.label)}</button>`
+          }" data-frg-filter="${escapeHtml(f.key)}">${f.icon || ""}${escapeHtml(f.label)}</button>`
       )
       .join("");
   }
 
   const filtered = getFilteredFridgeItems();
+  cabinPreview?.suggest("fridge", filtered, state.fridgeFilter);
   const countLabel = document.getElementById("fridge-count-label");
   if (countLabel) {
     countLabel.textContent = filtered.length === items.length ? `在库 ${items.length} 份` : `${filtered.length} / ${items.length} 份`;
@@ -1978,9 +2009,9 @@ function renderFridgeView() {
     listEl.className = "fridge-grid";
     listEl.innerHTML = `
       <div class="empty-state-card">
-        <div>${getAmeibaoSvg({ mood: "empty", size: 112 })}</div>
+        <img class="empty-seal" src="/icons/cabin/fridge.webp" alt="" />
         <h3>冰箱还是空空的呀</h3>
-        <p class="muted-text">把冻在冷冻室的卤牛腱、冷藏室买的青菜或常温屯粮记进来，阿咩豹帮你盯着保鲜期，再也不会忘在角落～</p>
+        <p class="muted-text">把刚买的食材记下来，到时间阿咩豹会提醒你检查。</p>
         <div class="empty-state-actions">
           <button type="button" class="btn btn-warm" id="empty-add-fridge-btn">+ 放入第一样食材</button>
         </div>
@@ -1993,7 +2024,7 @@ function renderFridgeView() {
     listEl.className = "fridge-grid";
     listEl.innerHTML = `
       <div class="empty-state-card">
-        <div>${getAmeibaoSvg({ mood: "empty", size: 108 })}</div>
+        <img class="empty-seal" src="/icons/cabin/fridge.webp" alt="" />
         <h3>没有找到匹配的冰箱食材</h3>
         <p class="muted-text">换个关键词或重置筛选试试看～</p>
         <div class="empty-state-actions">
@@ -2005,11 +2036,12 @@ function renderFridgeView() {
   }
 
   const zoneText = { chiller: "🧊 冷藏", freezer: "❄️ 冷冻", pantry: "🧺 常温" };
-  const prepText = { raw: "🥩 生鲜", cooked: "🍱 熟食/卤味", ready: "🥛 开封即食" };
+  const prepText = { raw: "生鲜", cooked: "熟食/卤味", ready: "开封即食" };
 
   const renderFridgeItemHtml = (item, { showZoneInMeta = true } = {}) => {
     const st = computeFreshnessStatus(item, nowMs);
     const grp = FOOD_GROUPS[item.foodGroup] || FOOD_GROUPS.other;
+    const icon = foodIcon(item.name, item.foodGroup, item.iconId) || grp.emoji;
     const packs = [
       item.packGrams ? `<span class="mini-tag color-wheat">原装 ${escapeHtml(formatWeightGrams(item.packGrams))}</span>` : "",
       item.packCount > 1 ? `<span class="pack-count">× ${item.packCount} 包</span>` : ""
@@ -2020,13 +2052,13 @@ function renderFridgeView() {
       const compactWeight = formatWeightGrams(item.grams);
       const compactFresh =
         st.level === "fresh"
-          ? `${st.daysStored}天`
+          ? (st.daysStored === 0 ? "今天入库" : `${st.daysStored}天`)
           : `${st.daysStored}天 · ${st.label}`;
       return `
         <article class="fridge-compact-row freshness-${st.level}">
           <div class="fridge-compact-main" data-frg-edit="${escapeHtml(item.id)}">
             <div class="fridge-compact-top">
-              <span class="fridge-compact-name">${grp.emoji} ${escapeHtml(item.name)}</span>
+              <span class="fridge-compact-name">${icon} ${escapeHtml(item.name)}</span>
               ${compactWeight ? `<span class="fridge-weight-pill">${escapeHtml(compactWeight)}</span>` : ""}
               ${packs}
               ${
@@ -2048,19 +2080,19 @@ function renderFridgeView() {
           <div class="fridge-compact-actions">
             <button type="button" class="btn btn-ice btn-xs" data-frg-eat-all="${escapeHtml(
               item.id
-            )}">😋 ${eatText}</button>
+            )}">${lineIcon("icon-check")} ${eatText}</button>
             <button type="button" class="mini-pill-btn" data-frg-consume="${escapeHtml(
               item.id
-            )}">✂️ 部分</button>
+            )}">${lineIcon("icon-portion")} 吃一部分</button>
             <button type="button" class="icon-mini-btn" data-frg-find-recipe="${escapeHtml(
               item.name
-            )}" title="找相关菜谱" aria-label="找相关菜谱">🍳</button>
+            )}" title="找相关菜谱" aria-label="找相关菜谱">${lineIcon("nav-book")}</button>
             <button type="button" class="icon-mini-btn" data-frg-edit="${escapeHtml(
               item.id
-            )}" title="编辑" aria-label="编辑">✏️</button>
+            )}" title="编辑" aria-label="编辑">${lineIcon("icon-edit")}</button>
             <button type="button" class="icon-mini-btn danger" data-frg-discard-all="${escapeHtml(
               item.id
-            )}" title="坏掉丢弃" aria-label="坏掉丢弃">🗑️</button>
+            )}" title="坏掉丢弃" aria-label="坏掉丢弃">${lineIcon("icon-bin")}</button>
           </div>
         </article>
       `;
@@ -2071,7 +2103,7 @@ function renderFridgeView() {
       <article class="fridge-card freshness-${st.level}">
         <div class="sourcing-card-top">
           <div class="sourcing-card-title-row">
-            <h3 class="sourcing-card-title">${grp.emoji} ${escapeHtml(item.name)}</h3>
+            <h3 class="sourcing-card-title">${icon} ${escapeHtml(item.name)}</h3>
             <span class="freshness-pill ${st.level}">
               ${showZoneInMeta ? `${zoneText[item.zone] || ""} ` : ""}${st.daysStored}天 · ${st.label}
             </span>
@@ -2079,7 +2111,7 @@ function renderFridgeView() {
         </div>
 
         <div class="fridge-tags-row">
-          <span class="mini-tag color-sky">${prepText[item.prepType] || "🥩 生鲜"}</span>
+          <span class="mini-tag color-sky">${prepText[item.prepType] || "生鲜"}</span>
           <span class="mini-tag color-sage">${grp.label}</span>
           ${weightText ? `<span class="fridge-weight-pill">⚖️ ${escapeHtml(weightText)}</span>` : ""}
           ${packs}
@@ -2096,21 +2128,21 @@ function renderFridgeView() {
           <div class="sourcing-action-left">
             <button type="button" class="btn btn-ice btn-sm" data-frg-eat-all="${escapeHtml(
               item.id
-            )}">😋 ${eatText}</button>
+            )}">${lineIcon("icon-check")} ${eatText}</button>
             <button type="button" class="mini-pill-btn" data-frg-consume="${escapeHtml(
               item.id
-            )}">✂️ 吃一部分</button>
+            )}">${lineIcon("icon-portion")} 吃一部分</button>
             <button type="button" class="mini-pill-btn" data-frg-find-recipe="${escapeHtml(
               item.name
-            )}">🍳 找菜谱</button>
+            )}">${lineIcon("nav-book")} 找菜谱</button>
           </div>
           <div class="sourcing-action-right">
             <button type="button" class="mini-link-btn" data-frg-edit="${escapeHtml(
               item.id
-            )}">✏️ 编辑</button>
+            )}">${lineIcon("icon-edit")} 编辑</button>
             <button type="button" class="mini-link-btn danger" data-frg-discard-all="${escapeHtml(
               item.id
-            )}">🗑️ 丢弃</button>
+            )}">${lineIcon("icon-bin")} 丢弃</button>
           </div>
         </div>
       </article>
@@ -2301,7 +2333,7 @@ function renderFridgeStatsView() {
           return `
             <div class="stats-bar-row">
               <div class="stats-bar-head">
-                <span>${g.emoji} ${escapeHtml(g.label)}</span>
+                <span>${foodIcon("", g.group) || g.emoji} ${escapeHtml(g.label)}</span>
                 <span>${g.count} 次${escapeHtml(wStr)} (${pctStr})</span>
               </div>
               <div class="stats-bar-track">
@@ -2326,7 +2358,7 @@ function renderFridgeStatsView() {
             <div class="stats-top-row">
               <span>
                 <span class="stats-rank-badge">${idx + 1}</span>
-                ${meta.emoji} <strong>${escapeHtml(entry.name)}</strong>
+                ${foodIcon(entry.name, entry.foodGroup) || meta.emoji} <strong>${escapeHtml(entry.name)}</strong>
               </span>
               <span class="muted-text" style="font-weight:700;color:var(--text-sub);">${entry.count} 次${escapeHtml(wStr)}</span>
             </div>
@@ -2383,7 +2415,7 @@ function renderFridgeStatsView() {
                           <span class="mini-tag ${isDiscard ? "color-coral" : "color-sage"}">${
                             isDiscard ? "🗑️ 丢弃" : "😋 吃掉"
                           }</span>
-                          <span>${grp.emoji} ${escapeHtml(log.name)}</span>
+                          <span>${foodIcon(log.name, log.foodGroup, log.iconId) || grp.emoji} ${escapeHtml(log.name)}</span>
                           ${wText ? `<span class="fridge-weight-pill">${escapeHtml(wText)}</span>` : ""}
                           ${
                             log.recipeTitle
@@ -2441,6 +2473,7 @@ function renderFridgeStatsView() {
 }
 
 function updateSummaryBadges() {
+  cabinPreview?.update(state.role, state.wishlist.items, state.fridge.items);
   const srcCount = (state.sourcing?.items || []).length;
   const srcBadge = document.getElementById("sourcing-count-badge");
   if (srcBadge) srcBadge.textContent = String(srcCount);
@@ -2568,9 +2601,7 @@ function renderRecipeDetailContent(recipe) {
   const tagsHtml = (recipe.tags || [])
     .map((t) => {
       const meta = getTagMeta(t);
-      return `<span class="mini-tag color-${escapeHtml(meta.color || "sky")}">${escapeHtml(
-        meta.emoji || ""
-      )} ${escapeHtml(t)}</span>`;
+      return `<span class="mini-tag color-${escapeHtml(meta.color || "sky")}">${tagIcon(meta)} ${escapeHtml(t)}</span>`;
     })
     .join("");
 
@@ -2607,7 +2638,7 @@ function renderRecipeDetailContent(recipe) {
           <div class="ing-row-item">
             <button type="button" class="ing-search-link" data-search-ing="${escapeHtml(
               ing.name
-            )}" title="搜搜还有哪些菜用到它">${escapeHtml(ing.name)}</button>
+            )}" title="搜搜还有哪些菜用到它">${foodIcon(ing.name, preferredCategory, frgTop?.iconId || match?.iconId)}${escapeHtml(ing.name)}</button>
             <div class="detail-ing-right">
               ${fridgeBadge}
               ${channelBadge}
@@ -2655,6 +2686,7 @@ function renderRecipeDetailContent(recipe) {
 
   container.innerHTML = `
     ${heroHtml}
+    ${!recipe.imagePath ? `<div class="detail-cover">${recipeThumbnail(recipe)}</div>` : ""}
     <h2 id="detail-modal-title" class="detail-title">${escapeHtml(recipe.title)}</h2>
     <div class="recipe-card-tags" style="margin-bottom:8px;">
       ${tagsHtml}
@@ -2752,6 +2784,7 @@ function renderRecipeDetailContent(recipe) {
         : ""
     }
   `;
+  cabinPreview?.recipe(container, getStockGuide().dishes.get(recipe.id), recipe.steps?.length || 0, scale);
 }
 
 function resetEditorState(recipe = null) {
@@ -2760,6 +2793,7 @@ function resetEditorState(recipe = null) {
     expectedUpdatedAt: recipe?.updatedAt,
     dirty: false,
     tags: new Set(recipe?.tags || []),
+    coverId: isCoverId(recipe?.coverId) ? recipe.coverId : null,
     imageBase64: null,
     imageExt: "jpg",
     existingImagePath: recipe?.imagePath || null,
@@ -2816,30 +2850,73 @@ async function openEditorForRecipe(recipeId = null) {
   }
 }
 
+function setCoverPickerOpen(open) {
+  const toggle = document.getElementById("choose-cover-btn");
+  const options = document.getElementById("cover-options");
+  toggle.setAttribute("aria-expanded", String(open));
+  toggle.textContent = open ? "收起插画" : "挑选插画";
+  options.classList.toggle("hidden", !open);
+  if (!open) return;
+  if (!options.childElementCount) {
+    options.innerHTML = Object.entries(COVER_LABELS).map(([id, label]) =>
+      `<button type="button" data-cover-id="${id}">
+         <img loading="lazy" alt="" src="/icons/cabin/dish-${id}.webp" />${label}
+       </button>`
+    ).join("");
+  }
+  updateCoverPreview();
+  const selected = options.querySelector('[aria-pressed="true"]');
+  options.scrollTop = selected && selected.dataset.coverId !== "kitchen"
+    ? selected.offsetTop - (options.clientHeight - selected.offsetHeight) / 2
+    : 0;
+}
+
+function updateCoverPreview() {
+  const { coverId, mainIngredients, tags, imageBase64, existingImagePath, removeImage } = state.editor;
+  if (imageBase64 || (existingImagePath && !removeImage)) return;
+  const id = recipeCover({
+    title: document.getElementById("editor-title").value,
+    coverId, mainIngredients, tags: Array.from(tags)
+  });
+  const area = document.getElementById("photo-preview-area");
+  const label = `${coverId ? "手选插画" : "自动配图"} · ${COVER_LABELS[id]}`;
+  if (area.dataset.preview !== label) {
+    area.dataset.preview = label;
+    area.innerHTML = `<img src="/icons/cabin/dish-${id}.webp" alt="" />
+      <span><strong>${label}</strong><small>点这里、拖入或粘贴成品照</small></span>`;
+  }
+  document.getElementById("auto-cover-btn").classList.toggle("hidden", !coverId);
+  const options = document.getElementById("cover-options");
+  if (!options.classList.contains("hidden")) {
+    for (const button of options.children) {
+      button.setAttribute("aria-pressed", String(button.dataset.coverId === id));
+    }
+  }
+}
+
 function renderEditorPhotoPreview(dataUrl = null) {
   const area = document.getElementById("photo-preview-area");
-  const removeBtn = document.getElementById("remove-photo-btn");
   const src =
-    dataUrl ||
+    dataUrl || (state.editor.imageBase64 && `data:image/${state.editor.imageExt};base64,${state.editor.imageBase64}`) ||
     (!state.editor.removeImage && state.editor.existingImagePath
       ? buildImageUrl(state.editor.existingImagePath)
       : "");
 
+  setCoverPickerOpen(false);
+  document.getElementById("choose-cover-btn").classList.toggle("hidden", !!src);
+  document.getElementById("remove-photo-btn").classList.toggle("hidden", !src);
+  area.classList.toggle("illustrated", !src);
   if (src) {
+    delete area.dataset.preview;
+    document.getElementById("auto-cover-btn").classList.add("hidden");
     area.innerHTML = `<img src="${escapeHtml(src)}" alt="成品图预览" />`;
-    removeBtn.classList.remove("hidden");
   } else {
-    area.innerHTML = `
-      <div class="photo-placeholder-inner">
-        <span class="photo-icon">📷</span>
-        <span>点击选图、拖拽照片到这里，或按 Ctrl+V 直接粘贴截图（自动压缩）</span>
-      </div>
-    `;
-    removeBtn.classList.add("hidden");
+    updateCoverPreview();
   }
 }
 
 function renderEditorTagsPicker() {
+  updateCoverPreview();
   const container = document.getElementById("editor-tags-picker");
   const knownNames = new Set((state.index.tags || []).map((t) => t.name));
   const allTags = [...(state.index.tags || [])];
@@ -2853,12 +2930,13 @@ function renderEditorTagsPicker() {
       const active = state.editor.tags.has(t.name);
       return `<button type="button" class="tag-chip ${active ? "active" : ""}" data-editor-tag="${escapeHtml(
         t.name
-      )}">${escapeHtml(t.emoji || "🏷️")} ${escapeHtml(t.name)}</button>`;
+      )}">${tagIcon(t)} ${escapeHtml(t.name)}</button>`;
     })
     .join("");
 }
 
 function renderEditorIngredients(kind) {
+  if (kind === "main") updateCoverPreview();
   const list =
     kind === "main" ? state.editor.mainIngredients : state.editor.seasonings;
   const el = document.getElementById(
@@ -2944,6 +3022,7 @@ async function saveEditorRecipe(continueNext = false) {
   const payload = {
     title,
     tags: Array.from(state.editor.tags),
+    coverId: state.editor.coverId,
     mainIngredients,
     seasonings,
     steps,
@@ -3002,7 +3081,65 @@ async function saveEditorRecipe(continueNext = false) {
   }
 }
 
-function renderSourcingPickerStates() {
+function foodPickerState(kind) {
+  return kind === "fridge" ? state.fridgeEditor : state.sourcingEditor;
+}
+
+function renderFoodPicker(kind, open, selectedGroup) {
+  const editor = foodPickerState(kind);
+  const name = document.getElementById(`${kind}-name`).value;
+  const group = kind === "fridge" ? editor.foodGroup : editor.category;
+  const key = foodIconKey(name, group, editor.iconId);
+  const toggle = document.getElementById(`${kind}-icon-toggle`);
+  const picker = document.getElementById(`${kind}-icons`);
+  const expanded = open ?? !picker.classList.contains("hidden");
+  toggle.setAttribute("aria-expanded", String(expanded));
+  const icon = foodIcon(name, group, editor.iconId);
+  toggle.innerHTML = `${icon}${expanded ? "收起图标" : editor.iconId ? "更换图标" : "挑选图标"}`;
+  picker.classList.toggle("hidden", !expanded);
+  if (!expanded) return;
+
+  const active = selectedGroup || foodIconGroup(key) || "garden";
+  picker.innerHTML = `
+    <div class="food-picker-tabs">
+      ${Object.entries(FOOD_ICON_GROUPS).map(([id, group]) =>
+        `<button type="button" data-icon-group="${id}" aria-pressed="${id === active}">${group.title}</button>`
+      ).join("")}
+    </div>
+    <div class="food-picker-grid">
+      ${FOOD_ICON_GROUPS[active].keys.map(id =>
+        `<button type="button" data-icon-id="${id}" aria-pressed="${id === key}">${foodIcon("", "", id)}${foodIconLabel(id)}</button>`
+      ).join("")}
+    </div>
+    <div class="food-picker-foot">
+      <span>${editor.iconId ? "已手选" : "自动匹配"}${key ? " · " + foodIconLabel(key) : ""}</span>
+      <button type="button" class="mini-link-btn" data-icon-id="" ${editor.iconId ? "" : "disabled"}>恢复自动</button>
+    </div>`;
+}
+
+function bindFoodPicker(kind) {
+  const toggle = document.getElementById(`${kind}-icon-toggle`);
+  const picker = document.getElementById(`${kind}-icons`);
+  toggle.addEventListener("click", () => renderFoodPicker(kind, picker.classList.contains("hidden")));
+  picker.addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    const { iconGroup, iconId } = button.dataset;
+    if (Object.prototype.hasOwnProperty.call(FOOD_ICON_GROUPS, iconGroup)) {
+      renderFoodPicker(kind, true, iconGroup);
+      picker.querySelector('[data-icon-group][aria-pressed="true"]').focus({ preventScroll: true });
+    } else if (iconId === "" || isFoodIconId(iconId)) {
+      const editor = foodPickerState(kind);
+      editor.iconId = iconId || null;
+      editor.dirty = true;
+      renderFoodPicker(kind, false);
+      toggle.focus({ preventScroll: true });
+    }
+  });
+}
+
+function renderSourcingPickerStates(iconPickerOpen) {
+  renderFoodPicker("sourcing", iconPickerOpen);
   document.querySelectorAll("[data-src-cat]").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.srcCat === state.sourcingEditor.category);
   });
@@ -3038,6 +3175,7 @@ function openSourcingEditor(item = null) {
   state.sourcingEditor = {
     id: item?.id || null,
     dirty: false,
+    iconId: item?.iconId || null,
     category: item?.category || "main",
     rating: item?.rating || "must",
     tags: new Set(item?.tags || [])
@@ -3054,7 +3192,7 @@ function openSourcingEditor(item = null) {
   document.getElementById("sourcing-note").value = item?.note || "";
   const newTagInput = document.getElementById("sourcing-new-tag-input");
   if (newTagInput) newTagInput.value = "";
-  renderSourcingPickerStates();
+  renderSourcingPickerStates(false);
   renderSourcingTagsPicker();
   openModal("sourcing-editor-modal");
   setTimeout(() => {
@@ -3072,6 +3210,7 @@ async function saveSourcingForm() {
 
   const payload = {
     name,
+    iconId: state.sourcingEditor.iconId,
     category: state.sourcingEditor.category,
     channel: document.getElementById("sourcing-channel").value.trim(),
     shopOrBrand: document.getElementById("sourcing-shop").value.trim(),
@@ -3104,7 +3243,8 @@ async function saveSourcingForm() {
   }
 }
 
-function renderFridgeEditorPickers() {
+function renderFridgeEditorPickers(iconPickerOpen) {
+  renderFoodPicker("fridge", iconPickerOpen);
   document.querySelectorAll("[data-frg-zone]").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.frgZone === state.fridgeEditor.zone);
   });
@@ -3118,7 +3258,7 @@ function renderFridgeEditorPickers() {
         const active = state.fridgeEditor.foodGroup === key;
         return `<button type="button" class="tag-chip ${
           active ? "active" : ""
-        }" data-frg-group="${escapeHtml(key)}">${meta.emoji} ${escapeHtml(meta.label)}</button>`;
+        }" data-frg-group="${escapeHtml(key)}">${foodIcon("", key) || meta.emoji} ${escapeHtml(meta.label)}</button>`;
       })
       .join("");
   }
@@ -3207,6 +3347,7 @@ function openFridgeEditor(item = null, prefill = null) {
   state.fridgeEditor = {
     id: isEdit ? item.id : null,
     dirty: false,
+    iconId: src.iconId || null,
     zone: initZone,
     prepType: initPrep,
     foodGroup: initGroup,
@@ -3232,7 +3373,7 @@ function openFridgeEditor(item = null, prefill = null) {
     .getElementById("delete-fridge-item-btn")
     .classList.toggle("hidden", !isEdit);
 
-  renderFridgeEditorPickers();
+  renderFridgeEditorPickers(false);
   updateFridgeWeightPreview();
   updateFridgeMergeHint();
   openModal("fridge-editor-modal");
@@ -3262,6 +3403,7 @@ async function saveFridgeForm() {
   const freshDaysVal = Number(document.getElementById("fridge-fresh-days").value);
   const payload = {
     name,
+    iconId: state.fridgeEditor.iconId,
     zone: state.fridgeEditor.zone,
     prepType: state.fridgeEditor.prepType,
     foodGroup: state.fridgeEditor.foodGroup,
@@ -3346,7 +3488,7 @@ function openFridgeConsumeModal(itemId, defaultAction = "eat") {
   document.getElementById("fridge-consume-title").textContent = `✂️ 记录出库：${item.name}`;
   document.getElementById(
     "fridge-consume-item-summary"
-  ).innerHTML = `<strong>${grp.emoji} ${escapeHtml(item.name)}</strong> · 当前剩余：<strong>${escapeHtml(
+  ).innerHTML = `<strong>${foodIcon(item.name, item.foodGroup, item.iconId) || grp.emoji} ${escapeHtml(item.name)}</strong> · 当前剩余：<strong>${escapeHtml(
     weightDesc
   )}</strong>${item.quantityNote ? `（${escapeHtml(item.quantityNote)}）` : ""}`;
 
@@ -3481,7 +3623,7 @@ function openCookDeductModal(recipe) {
         <div class="cook-deduct-row" data-deduct-id="${escapeHtml(item.id)}">
           <label class="cook-deduct-check">
             <input type="checkbox" ${item.packBatch ? "" : "checked"} data-deduct-check="${escapeHtml(item.id)}" />
-            <span>${grp.emoji} ${escapeHtml(item.name)}${item.packCount > 1 ? ` × ${item.packCount} 包` : ""}</span>
+            <span>${foodIcon(item.name, item.foodGroup, item.iconId) || grp.emoji} ${escapeHtml(item.name)}${item.packCount > 1 ? ` × ${item.packCount} 包` : ""}</span>
             <span class="muted-text">${
               item.grams ? `剩 ${formatWeightGrams(item.grams)}` : escapeHtml(item.quantityNote)
             }</span>
@@ -3714,7 +3856,7 @@ function openPantryToFridgeModal() {
         <div class="cook-deduct-row">
           <label class="cook-deduct-check">
             <input type="checkbox" checked data-ptf-check="${idx}" />
-            <span>${grp.emoji} ${escapeHtml(c.name)}</span>
+            <span>${foodIcon(c.name, c.foodGroup) || grp.emoji} ${escapeHtml(c.name)}</span>
             ${badge}
           </label>
           <div class="ptf-row-controls">
@@ -3855,7 +3997,6 @@ function refreshWishlistUi() {
     button.classList.toggle("in-wishlist", selected);
     button.setAttribute("aria-label", selected ? "已在想吃清单" : "加入想吃清单");
     button.setAttribute("aria-pressed", String(selected));
-    button.textContent = selected ? "♥ 想吃" : "♡ 想吃";
   }
   state.dirtyViews.add("wishlist");
   flushDirtyVisibleViews();
@@ -4003,17 +4144,50 @@ async function maybeSilentRefresh() {
   }
 }
 
+// 木屋沿用现有的权限、筛选和页面切换，不另存库存。
+function openCabinDestination(target) {
+  if (!state.authenticated) return;
+  if (target === "pantry" || target === "fridge") {
+    if (state.role !== "family") return;
+    clearTimeout(fridgeSearchDebounceTimer);
+    state.fridgeSearch = "";
+    state.fridgeSubtab = "stock";
+    state.fridgeFilter = target === "pantry" ? "zone:pantry" : "all";
+    document.getElementById("fridge-search-input").value = "";
+    document.getElementById("fridge-clear-search-btn").classList.add("hidden");
+    state.dirtyViews.add("fridge");
+    switchMobileTab("fridge");
+  } else if (target === "stove") {
+    switchMobileTab("catalog");
+    document.getElementById("random-pick-btn").click();
+  } else {
+    switchMobileTab(target);
+    if (target === "wishlist" && window.matchMedia("(min-width: 1020px)").matches) {
+      document.getElementById("wishlist-pane").scrollIntoView({ block: "start" });
+    }
+  }
+}
+
 async function initApp() {
+  if (!android) {
+    sharedOrder = await takeSharedOrder();
+    registerServiceWorker();
+  }
+  if (android || new URLSearchParams(location.search).get("room") === "1") {
+    try {
+      const { createCabin } = await import("../room/room.js");
+      cabinPreview = await createCabin(openCabinDestination, { useHistory: !android });
+    } catch (error) {
+      console.warn("小木屋加载失败，使用原来的菜单", error);
+    }
+  }
+  await loadInitialWorkspace();
   if (android) {
-    await loadInitialWorkspace();
     window.receiveAndroidShares = receiveAndroidShares;
     await receiveAndroidShares();
-    return;
+  } else {
+    window.setInterval(maybeSilentRefresh, SILENT_SYNC_INTERVAL_MS);
   }
-  sharedOrder = await takeSharedOrder();
-  registerServiceWorker();
-  await loadInitialWorkspace();
-  window.setInterval(maybeSilentRefresh, SILENT_SYNC_INTERVAL_MS);
 }
 
 function switchDesktopTab(tab) {
@@ -4288,20 +4462,25 @@ function bindEvents() {
     enableHorizontalDragScroll(el);
   });
 
-  document.getElementById("toggle-tags-wrap-btn").addEventListener("click", (e) => {
-    state.tagsWrapped = !state.tagsWrapped;
-    document.getElementById("tag-filter-list")?.classList.toggle("wrapped", state.tagsWrapped);
-    e.currentTarget.classList.toggle("active", state.tagsWrapped);
-    e.currentTarget.textContent = state.tagsWrapped ? "▴ 收起一行" : "▾ 展开标签";
-  });
-
-  document.getElementById("sourcing-toggle-tags-wrap-btn").addEventListener("click", (e) => {
-    state.sourcingTagsWrapped = !state.sourcingTagsWrapped;
-    document
-      .getElementById("sourcing-filter-list")
-      ?.classList.toggle("wrapped", state.sourcingTagsWrapped);
-    e.currentTarget.classList.toggle("active", state.sourcingTagsWrapped);
-    e.currentTarget.textContent = state.sourcingTagsWrapped ? "▴ 收起一行" : "▾ 展开标签";
+  document.querySelectorAll(".expand-filters").forEach((button) => {
+    const list = document.getElementById(button.getAttribute("aria-controls"));
+    const strip = list.parentElement;
+    function measure() {
+      if (!strip.clientWidth || list.classList.contains("wrapped")) return;
+      button.classList.toggle("hidden", list.scrollWidth <= strip.clientWidth);
+    }
+    new ResizeObserver(measure).observe(strip);
+    new MutationObserver(measure).observe(list, { childList: true });
+    button.addEventListener("click", () => {
+      const expanded = list.classList.toggle("wrapped");
+      button.setAttribute("aria-expanded", String(expanded));
+      button.querySelector("span").textContent = expanded ? "收起" : "展开";
+      if (!expanded) {
+        measure();
+        const active = list.querySelector(".active");
+        if (active) list.scrollLeft = active.offsetLeft - 2;
+      }
+    });
   });
 
   document.getElementById("tag-filter-list").addEventListener("click", (e) => {
@@ -4345,7 +4524,8 @@ function bindEvents() {
 
   document.getElementById("view-toggle-btn").addEventListener("click", (e) => {
     state.viewMode = state.viewMode === "grid" ? "list" : "grid";
-    e.currentTarget.textContent = state.viewMode === "grid" ? "切换列表" : "切换卡片";
+    e.currentTarget.setAttribute("aria-pressed", String(state.viewMode === "list"));
+    e.currentTarget.querySelector("span").textContent = state.viewMode === "grid" ? "列表" : "卡片";
     renderRecipeGrid();
   });
 
@@ -4858,8 +5038,11 @@ function bindEvents() {
   });
 
   // Sourcing editor modal events
+  bindFoodPicker("fridge");
+  bindFoodPicker("sourcing");
   const sourcingForm = document.getElementById("sourcing-editor-form");
-  sourcingForm.addEventListener("input", () => {
+  sourcingForm.addEventListener("input", (e) => {
+    if (e.target.id === "sourcing-name") renderFoodPicker("sourcing");
     state.sourcingEditor.dirty = true;
   });
   document.getElementById("sourcing-tags-picker").addEventListener("click", (e) => {
@@ -5150,6 +5333,7 @@ function bindEvents() {
       if (log) {
         openFridgeEditor(null, {
           name: log.name,
+          iconId: log.iconId,
           zone: log.zone,
           prepType: log.prepType,
           foodGroup: log.foodGroup,
@@ -5199,6 +5383,8 @@ function bindEvents() {
           state.fridgeEditor.prepType
         );
         renderFridgeEditorPickers();
+      } else {
+        renderFoodPicker("fridge");
       }
       syncFridgeDefaultFreshDays();
       updateFridgeMergeHint();
@@ -5548,6 +5734,22 @@ function bindEvents() {
     }
   }
 
+  const coverToggle = document.getElementById("choose-cover-btn");
+  coverToggle.addEventListener("click", () => {
+    setCoverPickerOpen(coverToggle.getAttribute("aria-expanded") !== "true");
+  });
+  function selectCover(coverId) {
+    state.editor.dirty = true;
+    state.editor.coverId = coverId;
+    setCoverPickerOpen(false);
+    updateCoverPreview();
+    coverToggle.focus({ preventScroll: true });
+  }
+  document.getElementById("cover-options").addEventListener("click", (e) => {
+    const id = e.target.closest("[data-cover-id]")?.dataset.coverId;
+    if (isCoverId(id)) selectCover(id);
+  });
+  document.getElementById("auto-cover-btn").addEventListener("click", () => selectCover(null));
   const photoArea = document.getElementById("photo-preview-area");
   photoArea.addEventListener("click", () => {
     document.getElementById("recipe-photo-input").click();
@@ -5604,6 +5806,7 @@ function bindEvents() {
     const titleInput = document.getElementById("editor-title");
     if (parsed.title && !titleInput.value.trim()) {
       titleInput.value = parsed.title;
+      updateCoverPreview();
     }
     if (parsed.mainIngredients.length > 0) {
       const existingMains = state.editor.mainIngredients.filter(
@@ -5699,6 +5902,7 @@ function bindEvents() {
   });
   editorForm.addEventListener("input", (e) => {
     state.editor.dirty = true;
+    if (e.target.id === "editor-title") updateCoverPreview();
     const ingKind = e.target.dataset.ingKind;
     if (ingKind) {
       const idx = Number(e.target.dataset.ingIdx);
@@ -5706,6 +5910,7 @@ function bindEvents() {
       const targetList =
         ingKind === "main" ? state.editor.mainIngredients : state.editor.seasonings;
       if (targetList[idx]) targetList[idx][field] = e.target.value;
+      if (ingKind === "main" && field === "name") updateCoverPreview();
       return;
     }
     if (e.target.dataset.stepIdx !== undefined) {
@@ -6121,6 +6326,7 @@ function bindEvents() {
       return;
     }
     if (document.visibilityState === "visible") {
+      updateCabinLight();
       const detailOpen = !document
         .getElementById("recipe-detail-modal")
         ?.classList.contains("hidden");

@@ -5,9 +5,9 @@ function passwords(local, editing) {
   dialog.style.cssText = "width:100%;max-width:100%;height:100%;max-height:100%;border:0;padding:0;background:var(--bg-cream);overflow:auto";
   dialog.innerHTML = `
     <section class="lock-screen">
-      <div class="lock-sky-arch"></div>
+      <div class="cabin-exterior" aria-hidden="true"></div>
       <div class="lock-card">
-        <img width="76" height="76" style="border-radius:24px;margin-bottom:10px" src="/icons/icon-192.png" alt="">
+        <img class="lock-seal" src="/icons/cabin/heart.webp" width="100" height="100" alt="">
         <h1 class="lock-title">${editing ? "修改本机密码" : "阿咩豹的小厨房"}</h1>
         <p class="lock-subtitle">${editing ? "请重新填写访客密码，留空将关闭访客访问。" : "设置家庭密码，解锁这台手机上的小厨房。<br>访客只能浏览菜谱和买菜好物。"}</p>
         <form class="login-form">

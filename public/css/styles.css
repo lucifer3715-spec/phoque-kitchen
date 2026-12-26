@@ -1,25 +1,24 @@
 :root {
-  --bg-cream: #fcfaf5;
-  --bg-cream-deep: #f3e9d6;
-  --card-surface: #fffefa;
-  --card-soft: #faf2e4;
-  --sky-top: #c3e2ef;
-  --sky-mid: #e1f2f5;
-  --sky-soft: #e6f2f7;
-  --apron-blue: #326988;
-  --apron-blue-hover: #285776;
-  --warm-apricot: #e69b4a;
-  --warm-apricot-soft: #fdf0dd;
-  --heart-coral: #e57370;
-  --heart-coral-soft: #fdeaea;
-  --herb-sage: #5c986c;
-  --herb-sage-soft: #eaf5ec;
-  --text-main: #283948;
-  --text-sub: #4e5b62;
-  --text-muted: #6a7479;
-  --border-warm: rgba(83, 75, 54, 0.14);
-  --shadow-card: 0 4px 14px rgba(64, 57, 41, 0.055);
-  --shadow-float: 0 14px 36px rgba(84, 58, 34, 0.16);
+  --bg-cream: #fff9ee;
+  --bg-cream-deep: #f2e0c4;
+  --card-surface: #fffef9;
+  --card-soft: #f9eddb;
+  --pine-soft: #e6f1e7;
+  --pine: #416d55;
+  --pine-hover: #315741;
+  --terracotta: #bf5333;
+  --warm-apricot: #bf6829;
+  --warm-apricot-soft: #fff0d7;
+  --heart-coral: #d8554c;
+  --heart-coral-soft: #ffebe3;
+  --herb-sage: #598462;
+  --herb-sage-soft: #edf5e6;
+  --text-main: #4e3023;
+  --text-sub: #70503e;
+  --text-muted: #826b59;
+  --border-warm: #84502a30;
+  --shadow-card: 0 3px 0 #9253210b, 0 5px 14px #6738140b;
+  --shadow-float: 0 14px 36px #543a2229;
   --radius-lg: 22px;
   --radius-md: 16px;
   --radius-sm: 11px;
@@ -45,8 +44,10 @@ body {
 }
 
 body {
-  background-image: radial-gradient(#b8a88526 .8px, transparent .9px);
-  background-size: 16px 16px;
+  background-image:
+    linear-gradient(90deg, #b2844207 50%, transparent 50%),
+    linear-gradient(#b2844207 50%, transparent 50%);
+  background-size: 32px 32px;
 }
 
 .line-icon {
@@ -62,7 +63,7 @@ body {
 }
 
 button:focus-visible {
-  outline: 3px solid #437da4;
+  outline: 3px solid var(--pine);
   outline-offset: 2px;
 }
 
@@ -138,27 +139,27 @@ textarea {
 }
 
 .btn-primary {
-  background: var(--apron-blue);
+  background: var(--pine);
   color: #ffffff;
-  box-shadow: 0 6px 16px rgba(77, 132, 179, 0.28);
+  box-shadow: 0 6px 16px rgba(57, 100, 76, 0.28);
 }
 
 .btn-primary:hover {
-  background: var(--apron-blue-hover);
+  background: var(--pine-hover);
 }
 
 .btn-ice {
-  background: var(--sky-soft);
-  color: #3a719e;
-  border-color: rgba(90, 148, 196, 0.28);
+  background: var(--pine-soft);
+  color: var(--pine);
+  border-color: rgba(65, 109, 85, 0.28);
 }
 
 .btn-ice:hover {
-  background: #dcecf8;
+  background: #d9eadc;
 }
 
 .btn-warm {
-  background: linear-gradient(135deg, #f2aa57, #e48e3b);
+  background: var(--terracotta);
   color: #ffffff;
   box-shadow: 0 6px 14px rgba(228, 142, 59, 0.26);
 }
@@ -191,15 +192,15 @@ textarea {
 }
 
 .mini-pill-btn.active {
-  background: var(--sky-soft);
-  color: #356c99;
-  border-color: rgba(90, 148, 196, 0.35);
+  background: var(--pine-soft);
+  color: var(--pine);
+  border-color: rgba(65, 109, 85, 0.35);
 }
 
 .mini-link-btn {
   border: none;
   background: transparent;
-  color: var(--apron-blue);
+  color: var(--pine);
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
@@ -216,62 +217,124 @@ textarea {
   margin: 0;
 }
 
-/* 密码解锁屏 */
+/* 登录与安卓首次设置共用门外的雪景 */
 .lock-screen {
   min-height: 100vh;
   min-height: 100dvh;
+  position: relative;
   display: flex;
   align-items: center;
-  justify-content: center;
-  padding: calc(20px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom));
-  position: relative;
-  overflow: hidden;
+  justify-content: flex-end;
+  padding: calc(28px + env(safe-area-inset-top)) max(7vw, env(safe-area-inset-right)) calc(28px + env(safe-area-inset-bottom));
+  background: #dce6fe;
 }
 
-.lock-sky-arch {
+.cabin-exterior {
   position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 62%;
-  background: linear-gradient(180deg, var(--sky-top), var(--sky-mid));
-  border-radius: 0 0 50% 50% / 0 0 12% 12%;
+  inset: 0;
+  background: url("/icons/cabin/home.webp") 12% 59% / cover no-repeat;
+  overflow: hidden;
   pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cabin-exterior::before {
+    content: "";
+    position: absolute;
+    inset: -240px -25px 0;
+    background:
+      radial-gradient(circle at 12% 27%, #fff9 1px, transparent 2px),
+      radial-gradient(circle at 63% 76%, #fffc 1.5px, transparent 3px),
+      radial-gradient(circle at 91% 53%, #fff8 1px, transparent 2.5px);
+    background-size: 240px 240px;
+    animation: snowfall 12s linear infinite;
+  }
+}
+
+@keyframes snowfall {
+  50% { transform: translate(18px, 120px); }
+  100% { transform: translateY(240px); }
 }
 
 .lock-card {
   position: relative;
-  z-index: 1;
-  width: 100%;
-  max-width: 410px;
+  width: min(41vw, 412px);
+  padding: 26px 32px 30px;
   background: var(--card-surface);
-  border: 1.5px solid var(--border-warm);
-  border-radius: 28px;
-  padding: 28px 24px 26px;
-  box-shadow: var(--shadow-float);
+  border: 1px solid #fff;
+  border-radius: 30px;
+  box-shadow: inset 0 0 0 5px #fff4df, 0 22px 58px #26325f40;
   text-align: center;
 }
 
-.lock-ameibao-wrap {
-  display: flex;
-  justify-content: center;
-  margin-top: -98px;
-  margin-bottom: 16px;
-  filter: drop-shadow(0 5px 0 #28394816);
+.lock-seal {
+  display: block;
+  margin: 0 auto 6px;
 }
 
 .lock-title {
-  margin: 0 0 6px;
-  font-size: 24px;
+  margin: 0 0 8px;
+  font-size: 26px;
   font-weight: 800;
-  color: var(--text-main);
+  letter-spacing: .04em;
 }
 
 .lock-subtitle {
-  margin: 0 0 20px;
+  margin: 0 0 22px;
   font-size: 14px;
   color: var(--text-sub);
-  line-height: 1.5;
+  line-height: 1.55;
+}
+
+.lock-card .btn-primary {
+  background: var(--terracotta);
+  box-shadow: 0 4px 0 #9f4529;
+  border-radius: 16px;
+}
+
+.lock-card .btn-primary:hover {
+  background: #b34c2c;
+}
+
+@media (max-width: 840px), (max-height: 520px), (max-aspect-ratio: 11/10) {
+  .lock-screen {
+    padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom));
+  }
+  .lock-card {
+    width: clamp(290px, 47vw, 412px);
+    padding: 23px 22px;
+  }
+  .lock-seal {
+    display: none;
+  }
+  .lock-title {
+    font-size: 23px;
+  }
+}
+
+@media (max-aspect-ratio: 11/10) {
+  .lock-screen {
+    justify-content: center;
+    padding-top: 54vh;
+    padding-top: 54svh;
+  }
+  .cabin-exterior {
+    background-image: url("/icons/cabin/portrait.webp");
+    background-position: 50% 54%;
+  }
+  .lock-card {
+    width: min(100%, 412px);
+  }
+  /* 本机设密的表单更长，把海豹（画面高度约 53%）留在表单上方。 */
+  dialog .lock-screen {
+    --welcome-height: max(20px, env(safe-area-inset-top), 100svh - 480px);
+    padding-top: var(--welcome-height);
+  }
+  dialog .cabin-exterior {
+    background-image: linear-gradient(transparent 60%, #dce6fe), url("/icons/cabin/portrait.webp");
+    background-size: 100% 178vw, 100% auto;
+    background-position: center min(0px, var(--welcome-height) - 95vw);
+  }
 }
 
 .login-form {
@@ -297,8 +360,8 @@ textarea {
 }
 
 .passcode-input-wrap input:focus {
-  border-color: var(--apron-blue);
-  box-shadow: 0 0 0 4px rgba(90, 148, 196, 0.16);
+  border-color: var(--pine);
+  box-shadow: 0 0 0 4px rgba(65, 109, 85, 0.16);
 }
 
 .icon-ghost-btn {
@@ -341,62 +404,60 @@ textarea {
   line-height: 1.5;
 }
 
-/* 顶部冰海天窗 + 灵动岛适配 */
-.island-sky-header {
-  position: relative;
-  background:
-    radial-gradient(ellipse 74px 38px at 5% 104%, #ffffff83 99%, transparent 100%),
-    radial-gradient(ellipse 140px 74px at 100% 110%, #ffffff78 99%, transparent 100%),
-    linear-gradient(172deg, var(--sky-top), var(--sky-mid));
-  color: #24475e;
-  padding-top: max(10px, env(safe-area-inset-top));
-  padding-left: env(safe-area-inset-left);
-  padding-right: env(safe-area-inset-right);
-  overflow: hidden;
+/* 顶栏和窗边的小厨房 */
+.cabin-header {
+  padding-top: env(safe-area-inset-top);
 }
 
-.island-sky-inner {
-  max-width: 1220px;
+.cabin-inner, .workspace-grid {
+  max-width: 1232px;
+  width: 100%;
   margin: 0 auto;
-  padding: 4px 16px 6px;
+  padding-left: max(16px, env(safe-area-inset-left));
+  padding-right: max(16px, env(safe-area-inset-right));
 }
 
-.header-top-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.brand-cluster {
+.header-top-row, .brand-cluster, .header-actions {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.header-top-row {
+  justify-content: space-between;
+  padding: 10px 0;
+}
+
+.brand-cluster {
   flex-wrap: wrap;
 }
 
-.brand-name {
-  font-size: clamp(17px, 4vw, 22px);
-  font-weight: 800;
-  letter-spacing: .04em;
+.brand-seal {
+  width: clamp(36px, 6vw, 52px);
+  height: auto;
 }
 
-.sync-status,
-.guest-badge {
+.brand-name {
+  font-size: clamp(17px, 4vw, 23px);
+  font-weight: 800;
+  letter-spacing: .035em;
+}
+
+.sync-status, .guest-badge {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   font-size: 12px;
   font-weight: 600;
-  background: #ffffff8a;
-  padding: 4px 9px;
+  color: var(--pine);
+  background: var(--pine-soft);
+  padding: 4px 8px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.32);
 }
 
 .guest-badge {
-  background: rgba(255, 244, 219, 0.28);
-  border-color: rgba(255, 240, 200, 0.55);
+  color: #8c5226;
+  background: #ffe8bd;
 }
 
 .sync-status::before {
@@ -404,7 +465,7 @@ textarea {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #42836a;
+  background: #64a27c;
 }
 
 .sync-status.offline {
@@ -416,106 +477,143 @@ textarea {
   background: #cb7334;
 }
 
-.header-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.mode-pill {
+.mode-pill, .sky-icon-btn, .section-tab-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  border: 1.5px solid rgba(255, 255, 255, 0.45);
-  background: #ffffffa1;
-  color: inherit;
-  padding: 8px 12px;
+  min-height: 39px;
+  border: 1px solid var(--border-warm);
+  background: var(--card-surface);
+  padding: 8px 14px;
   white-space: nowrap;
   border-radius: 999px;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 700;
   cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.mode-pill.chef-active {
-  color: #fff;
-  background: var(--apron-blue);
-  border-color: var(--apron-blue);
+  transition: background .16s ease, color .16s ease;
 }
 
 .sky-icon-btn {
-  width: 38px;
-  height: 38px;
-  border-radius: 50%;
-  border: 1.5px solid rgba(255, 255, 255, 0.4);
-  background: #ffffffa1;
-  color: inherit;
-  font-size: 16px;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-/* 灵动岛下方的阿咩豹小窝 */
-.ameibao-island-nest {
-  margin-top: 3px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-}
-
-.ameibao-peek-trigger {
-  border: none;
-  background: transparent;
+  width: 39px;
   padding: 0;
+}
+
+.mode-pill:hover, .sky-icon-btn:hover, .section-tab-btn:hover {
+  background: var(--card-soft);
+}
+
+.mode-pill.chef-active {
+  color: white;
+  background: var(--pine);
+  border-color: var(--pine);
+}
+
+.desktop-section-tabs {
+  display: none;
+  align-items: center;
+  gap: 5px;
+}
+
+.section-tab-btn {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-sub);
+  font-size: 15px;
+}
+
+.section-tab-btn.active {
+  background: var(--terracotta);
+  color: white;
+  box-shadow: 0 3px 0 #9f4529;
+}
+
+.tab-count-badge {
+  font-size: 11.5px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #f4e5d0;
+  color: var(--text-sub);
+}
+
+.section-tab-btn.active .tab-count-badge {
+  background: #ffffff36;
+  color: white;
+}
+
+/* 插画的主角在横向 59% 处，窄屏按同一锚点裁切。 */
+.cabin-scene {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4.4;
+  border-radius: 24px;
+  background: #f1d1a3 url("/icons/cabin/kitchen.webp") 59% 51% / cover no-repeat;
+  box-shadow: inset 0 0 0 1px #78411d29, 0 5px 12px #8a471817;
+  overflow: hidden;
+}
+
+.evening .cabin-scene {
+  background-image: url("/icons/cabin/evening.webp");
+}
+
+.cabin-host {
+  position: absolute;
+  inset: 0 29% 0 49%;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 40%;
   cursor: pointer;
-  flex-shrink: 0;
-  line-height: 0;
-  margin-bottom: -24px;
-  transition: transform 0.2s ease;
-}
-
-.ameibao-peek-trigger:hover {
-  transform: translateY(-3px) scale(1.03);
-}
-
-.ameibao-peek-trigger:active {
-  transform: scale(0.95);
-}
-
-.header-ameibao {
-  display: block;
-  width: 100px;
-  height: 100px;
-  animation: ameibao-bob 4s ease-in-out infinite;
+  outline-offset: -4px;
 }
 
 .speech-bubble {
-  position: relative;
-  background: #fffefa;
-  color: var(--text-main);
-  padding: 10px 15px;
-  border-radius: 18px 18px 18px 4px;
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.4;
-  max-width: 440px;
-  box-shadow: 0 3px 0 #69889d20;
+  position: absolute;
+  right: 52%;
+  top: 40%;
+  transform: translateY(-50%) rotate(-1deg);
+  padding: 13px 20px;
+  border-radius: 24px;
+  background: #fffdf5;
+  box-shadow: 0 4px 0 #87481b26, 0 5px 15px #64381f21;
+  font-size: clamp(14px, 1.5vw, 18px);
+  font-weight: 700;
+  line-height: 1.5;
+  max-width: 35%;
+  text-align: center;
   overflow-wrap: anywhere;
+  text-wrap: balance;
+  pointer-events: none;
+  transition: transform .2s;
 }
 
-.sky-wave {
-  position: relative;
-  display: block;
-  width: 100%;
-  height: 22px;
-  margin-bottom: -1px;
+#header-speech-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
 }
 
-/* 主工作区布局 */
+.speech-bubble::after {
+  content: "";
+  position: absolute;
+  right: -10px;
+  top: 48%;
+  width: 20px;
+  height: 15px;
+  background: inherit;
+  clip-path: polygon(0 0, 100% 85%, 0 100%);
+}
+
+.cabin-host:is(:hover, :focus-visible) + .speech-bubble {
+  transform: translateY(-56%) rotate(1deg);
+}
+
+.cabin-host:active + .speech-bubble {
+  transform: translateY(-50%) scale(.95);
+}
+
 .app-shell {
   min-height: 100vh;
   min-height: 100dvh;
@@ -523,72 +621,43 @@ textarea {
   flex-direction: column;
 }
 
-.desktop-section-tabs-wrap {
-  display: none;
-  width: 100%;
-  max-width: 1220px;
-  margin: 0 auto;
-  padding: 12px 16px 2px;
-}
-
-.desktop-section-tabs {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  background: var(--card-surface);
-  border: 1.5px solid var(--border-warm);
-  border-radius: 999px;
-  padding: 4px;
-  box-shadow: 0 4px 12px rgba(114, 78, 44, 0.06);
-}
-
-.section-tab-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border: none;
-  background: transparent;
-  color: var(--text-sub);
-  font-size: 14px;
-  font-weight: 700;
-  padding: 7px 16px;
-  border-radius: 999px;
-  cursor: pointer;
-  transition: all 0.16s ease;
-}
-
-.section-tab-btn:hover {
-  background: #f8efe0;
-}
-
-.section-tab-btn.active {
-  background: var(--apron-blue);
-  color: #ffffff;
-  box-shadow: 0 4px 10px rgba(77, 132, 179, 0.26);
-}
-
-.tab-count-badge {
-  font-size: 11.5px;
-  font-weight: 800;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: rgba(90, 148, 196, 0.16);
-  color: #3a719e;
-}
-
-.section-tab-btn.active .tab-count-badge {
-  background: rgba(255, 255, 255, 0.26);
-  color: #ffffff;
-}
-
 .workspace-grid {
-  width: 100%;
-  max-width: 1220px;
-  margin: 0 auto;
-  padding: 10px 16px calc(92px + env(safe-area-inset-bottom));
+  padding-block: 24px calc(92px + env(safe-area-inset-bottom));
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 20px;
+  gap: 24px;
+}
+
+@media (max-width: 719px) {
+  .cabin-scene {
+    aspect-ratio: 2.8;
+    border-radius: 18px;
+    background-position-x: 31%;
+    background-size: 142% auto;
+  }
+  .cabin-host {
+    inset: 0 15% 0 54%;
+  }
+  .speech-bubble {
+    right: 47%;
+    max-width: 46%;
+    font-size: 13px;
+    border-radius: 17px;
+    padding: 8px 12px;
+    top: 44%;
+  }
+  .workspace-grid {
+    padding-top: 16px;
+  }
+  .app-shell:not([data-pane="catalog"]) .cabin-scene {
+    aspect-ratio: 3.6;
+    background-size: 115% auto;
+  }
+  .app-shell:not([data-pane="catalog"]) .speech-bubble {
+    font-size: 12px;
+    right: 52%;
+    max-width: 44%;
+  }
 }
 
 /* 搜索与工具栏 */
@@ -596,6 +665,14 @@ textarea {
   display: flex;
   gap: 10px;
   align-items: center;
+  position: sticky;
+  z-index: 4;
+  top: env(safe-area-inset-top, 0px);
+  padding-block: 8px;
+  margin-block: -8px;
+  background: linear-gradient(#fff9eedd 86%, transparent);
+  backdrop-filter: blur(6px);
+  border-radius: 16px;
 }
 
 .search-input-box {
@@ -606,14 +683,14 @@ textarea {
   align-items: center;
   background: var(--card-surface);
   border: 1.5px solid var(--border-warm);
-  border-radius: 18px;
+  border-radius: 16px;
   box-shadow: 0 4px 12px rgba(114, 78, 44, 0.05);
   padding: 0 12px;
 }
 
 .search-input-box:focus-within {
-  border-color: var(--apron-blue);
-  box-shadow: 0 0 0 3px rgba(90, 148, 196, 0.15);
+  border-color: var(--pine);
+  box-shadow: 0 0 0 3px rgba(65, 109, 85, 0.15);
 }
 
 .search-icon {
@@ -626,8 +703,12 @@ textarea {
   min-width: 0;
   border: none;
   background: transparent;
-  padding: 11px 6px;
+  padding: 12px 6px;
   outline: none;
+}
+
+input::placeholder, textarea::placeholder {
+  color: #907968;
 }
 
 .clear-search-btn {
@@ -643,14 +724,21 @@ textarea {
 
 .random-pick-btn {
   flex-shrink: 0;
-  padding: 11px 14px;
-  background: #ffebcd;
-  color: #804824;
-  border-color: #ebc790;
+  padding: 12px 18px;
+  background: #ffdfa6;
+  color: #743915;
+  border-color: #ecbb75;
+  border-radius: 16px;
+  box-shadow: 0 3px 0 #e8b471;
 }
 
 .random-pick-btn:hover {
-  background: #ffdfab;
+  background: #ffd28c;
+}
+
+.random-pick-btn:hover .line-icon {
+  transform: rotate(24deg);
+  transition: transform .25s;
 }
 
 #more-recipes-btn {
@@ -686,6 +774,55 @@ textarea {
 /* 标签筛选条 */
 .filter-section {
   margin-top: 12px;
+}
+
+.filter-strip {
+  display: flex;
+  align-items: flex-start;
+}
+
+.filter-strip .filter-chips-scroll {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.filter-strip:has(.expand-filters:not(.hidden)) .filter-chips-scroll:not(.wrapped) {
+  padding-right: 22px;
+  mask-image: linear-gradient(90deg, black calc(100% - 20px), transparent);
+}
+
+.filter-strip .wrapped .tag-chip {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.expand-filters, #view-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.expand-filters {
+  color: var(--pine);
+  background: transparent;
+  font-size: 13px;
+  font-weight: 700;
+  min-height: 40px;
+  padding: 0 0 0 8px;
+  border: 0;
+  cursor: pointer;
+}
+
+.expand-filters[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+#view-toggle-btn[aria-pressed="true"] .to-list,
+#view-toggle-btn[aria-pressed="false"] .to-grid {
+  display: none;
 }
 
 .filter-chips-scroll {
@@ -731,7 +868,7 @@ textarea {
     border-radius: 999px;
   }
   .filter-chips-scroll:not(.wrapped):hover::-webkit-scrollbar-thumb {
-    background: rgba(90, 148, 196, 0.45);
+    background: rgba(65, 109, 85, 0.45);
   }
 }
 
@@ -756,10 +893,10 @@ textarea {
 }
 
 .tag-chip.active {
-  background: var(--apron-blue);
+  background: var(--pine);
   color: #ffffff;
-  border-color: var(--apron-blue);
-  box-shadow: 0 4px 10px rgba(90, 148, 196, 0.25);
+  border-color: var(--pine);
+  box-shadow: 0 4px 10px rgba(65, 109, 85, 0.25);
 }
 
 .tag-chip.draft-chip.active {
@@ -828,7 +965,7 @@ textarea {
   position: relative;
   width: 100%;
   aspect-ratio: 4 / 3;
-  background: linear-gradient(145deg, #eef6fc 0%, #fff4e1 100%);
+  background: var(--card-soft);
   overflow: hidden;
   flex-shrink: 0;
 }
@@ -839,48 +976,20 @@ textarea {
 }
 
 .recipe-card-media img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
 }
 
-.recipe-cover-fallback {
-  --cloth: #d7ebf2;
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 12px 0 0;
-  background-color: var(--cloth);
-  background-image: linear-gradient(90deg, #ffffff40 50%, transparent 50%),
-    linear-gradient(#ffffff40 50%, transparent 50%);
-  background-size: 30px 30px;
-}
-
-.recipe-cover-fallback[data-cover="stew"] { --cloth: #f5d5ba; }
-.recipe-cover-fallback[data-cover="rice"] { --cloth: #d6e7c7; }
-.recipe-cover-fallback[data-cover="soup"] { --cloth: #f6e4aa; }
-.recipe-cover-fallback[data-cover="noodles"] { --cloth: #efc7bc; }
-.recipe-cover-fallback[data-cover="greens"] { --cloth: #c3dfda; }
-
-.recipe-cover-fallback svg {
-  width: 78%;
-  height: 84%;
-  filter: drop-shadow(0 3px 0 #fff9ec);
-}
-
-.recipe-grid.list-mode .recipe-cover-fallback {
-  padding-top: 22px;
-}
-
 .card-badge-draft {
   position: absolute;
   top: 8px;
   left: 8px;
-  background: rgba(246, 179, 89, 0.94);
-  color: #ffffff;
+  background: #fff0cd;
+  color: #914f1d;
   font-size: 11px;
   font-weight: 700;
   padding: 3px 8px;
@@ -889,13 +998,16 @@ textarea {
 }
 
 .card-wish-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   position: absolute;
   top: 8px;
   right: 8px;
   border: 1.5px solid rgba(255, 255, 255, 0.85);
   background: rgba(255, 252, 246, 0.92);
   backdrop-filter: blur(6px);
-  color: #c85754;
+  color: #b94036;
   border-radius: 999px;
   padding: 7px 10px;
   font-size: 12px;
@@ -904,6 +1016,23 @@ textarea {
   box-shadow: 0 3px 10px rgba(71, 47, 24, 0.14);
   transition: transform 0.14s ease, background-color 0.16s ease;
   z-index: 2;
+}
+
+.card-wish-btn .line-icon {
+  width: 16px;
+  height: 16px;
+  stroke-width: 2.2;
+}
+
+.card-wish-btn.in-wishlist .line-icon {
+  fill: currentColor;
+}
+
+.recipe-grid.list-mode .card-badge-draft {
+  top: auto;
+  bottom: 10px;
+  left: 5px;
+  padding-inline: 5px;
 }
 
 .card-wish-btn:active {
@@ -935,17 +1064,17 @@ textarea {
 }
 
 .recipe-card-body {
-  padding: 11px 12px 13px;
+  padding: 14px 14px 16px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   flex: 1;
   min-width: 0;
 }
 
 .recipe-card-title {
   margin: 0;
-  font-size: 15px;
+  font-size: clamp(15px, 1.4vw, 17px);
   font-weight: 800;
   line-height: 1.3;
   color: var(--text-main);
@@ -966,8 +1095,8 @@ textarea {
   font-weight: 600;
   padding: 2px 7px;
   border-radius: 999px;
-  background: var(--sky-soft);
-  color: #3f75a2;
+  background: #e6f1f6;
+  color: #3c6480;
 }
 
 .mini-tag.color-gold {
@@ -992,7 +1121,7 @@ textarea {
 
 .recipe-card-ings {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -1022,12 +1151,23 @@ textarea {
   background: var(--card-surface);
   border: 1.5px dashed rgba(143, 108, 74, 0.28);
   border-radius: 24px;
-  padding: 32px 20px;
+  padding: 24px 14px;
   text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 10px;
+}
+
+.empty-seal {
+  width: clamp(112px, 14vw, 158px);
+  aspect-ratio: 1;
+}
+
+.empty-state-card .muted-text {
+  max-width: 32em;
+  font-size: 14px;
+  line-height: 1.6;
 }
 
 .empty-state-card h3 {
@@ -1068,17 +1208,35 @@ textarea {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: var(--sky-soft);
+  gap: 10px;
+  background: var(--pine-soft);
   border-radius: 14px;
   padding: 7px 10px 7px 14px;
   margin: 10px 0;
-  color: #285776;
+  color: var(--pine);
   font-size: 14px;
   font-weight: 700;
 }
 
+#shopping-meter {
+  appearance: none;
+  border: 0;
+  flex: 1;
+  min-width: 0;
+  width: 0;
+  height: 7px;
+  background: #cfdfcd;
+  border-radius: 8px;
+  overflow: hidden;
+  accent-color: var(--pine);
+}
+
+#shopping-meter::-webkit-progress-bar { background: transparent; }
+#shopping-meter::-webkit-progress-value { background: var(--pine); border-radius: 8px; }
+#shopping-meter::-moz-progress-bar { background: var(--pine); border-radius: 8px; }
+
 .shopping-progress button.active {
-  background: var(--apron-blue);
+  background: var(--pine);
   color: #fff;
 }
 
@@ -1102,11 +1260,49 @@ textarea {
 }
 
 .wishlist-panel-card {
+  position: relative;
   background: var(--card-surface);
-  border: 1.5px solid var(--border-warm);
-  border-radius: 24px;
-  padding: 18px 16px;
-  box-shadow: var(--shadow-card);
+  border: 1px solid #e6d3b8;
+  border-radius: 16px 16px 22px 22px;
+  padding: 23px 16px 18px;
+  box-shadow: 0 4px 0 -1px #fff4da, 0 5px 0 -1px #e6d3b8, 0 9px 18px #754c2412;
+}
+
+/* 贴在便签上的格纹胶带 */
+.wishlist-panel-card::before {
+  content: "";
+  position: absolute;
+  top: -9px;
+  left: 50%;
+  width: 90px;
+  height: 19px;
+  transform: translateX(-50%) rotate(-3deg);
+  background-color: #ffe2c7;
+  background-image: linear-gradient(90deg, #dd634844 50%, transparent 50%),
+    linear-gradient(#dd634844 50%, transparent 50%);
+  background-size: 12px 12px;
+  opacity: .9;
+  clip-path: polygon(0 0,100% 0,98% 25%,100% 50%,98% 75%,100% 100%,0 100%,2% 75%,0 50%,2% 25%);
+  pointer-events: none;
+}
+
+.empty-wishes {
+  text-align: center;
+  padding-bottom: 8px;
+}
+
+.empty-wishes img {
+  display: block;
+  margin: 0 auto 8px;
+}
+
+.empty-wishes strong {
+  color: #b94036;
+}
+
+.wishlist-section + .wishlist-section {
+  border-top: 1px dashed var(--border-warm);
+  padding-top: 16px;
 }
 
 .panel-header {
@@ -1120,7 +1316,7 @@ textarea {
 
 .panel-title {
   margin: 0;
-  font-size: 17px;
+  font-size: 18px;
   font-weight: 800;
 }
 
@@ -1179,7 +1375,7 @@ textarea {
   border-radius: 12px;
   overflow: hidden;
   flex-shrink: 0;
-  background: var(--sky-soft);
+  background: var(--pine-soft);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1237,7 +1433,7 @@ textarea {
   margin: 12px 0 6px;
   font-size: 12.5px;
   font-weight: 700;
-  color: var(--apron-blue);
+  color: var(--pine);
 }
 
 .pantry-item-row {
@@ -1268,7 +1464,7 @@ textarea {
   width: 20px;
   height: 20px;
   border-radius: 6px;
-  border: 2px solid var(--apron-blue);
+  border: 2px solid var(--pine);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1312,7 +1508,7 @@ textarea {
 .pantry-item-sourcing {
   font-size: 11.5px;
   font-weight: 600;
-  color: #3a719e;
+  color: var(--pine);
   margin-top: 3px;
 }
 
@@ -1348,6 +1544,10 @@ textarea {
   margin-top: 12px;
 }
 
+.pantry-merged-list > .muted-text {
+  margin-top: 10px;
+}
+
 .custom-item-form input {
   flex: 1;
   min-width: 0;
@@ -1370,7 +1570,7 @@ textarea {
   border: 2px solid #fff7eb;
   border-radius: 999px;
   padding: 12px 18px;
-  background: linear-gradient(135deg, #f3aa56, #e48a35);
+  background: var(--terracotta);
   color: #ffffff;
   font-size: 15px;
   font-weight: 800;
@@ -1414,8 +1614,12 @@ textarea {
 }
 
 .bottom-nav-item.active {
-  color: var(--apron-blue);
-  background: var(--sky-soft);
+  color: #a53921;
+  background: #ffead9;
+}
+
+.bottom-nav-item.active .line-icon {
+  fill: #ffc3a1;
 }
 
 .bottom-nav-item .line-icon {
@@ -1451,7 +1655,7 @@ textarea {
 }
 
 .nav-badge.badge-ice {
-  background: var(--apron-blue);
+  background: var(--pine);
 }
 
 /* 弹窗公共样式 */
@@ -1521,7 +1725,7 @@ textarea {
   overflow: hidden;
   margin-bottom: 14px;
   max-height: 340px;
-  background: var(--sky-soft);
+  background: var(--pine-soft);
 }
 
 .detail-hero img {
@@ -1531,13 +1735,28 @@ textarea {
   display: block;
 }
 
+.detail-cover {
+  float: left;
+  margin: 0 12px 8px 0;
+}
+
+.detail-cover img {
+  display: block;
+  width: 64px;
+  height: 58px;
+  object-fit: cover;
+  border-radius: 16px;
+}
+
 .detail-title {
+  overflow-wrap: anywhere;
   margin: 0 0 8px;
   font-size: 22px;
   font-weight: 800;
 }
 
 .detail-actions-bar {
+  clear: both;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
@@ -1559,8 +1778,8 @@ textarea {
 }
 
 .detail-box.seasoning-box {
-  background: #f3f9fd;
-  border-color: rgba(90, 148, 196, 0.24);
+  background: #f3f8ef;
+  border-color: rgba(65, 109, 85, 0.24);
 }
 
 .detail-box h3 {
@@ -1602,7 +1821,7 @@ textarea {
 }
 
 .ing-search-link:hover {
-  color: var(--apron-blue);
+  color: var(--pine);
   text-decoration: underline;
 }
 
@@ -1620,9 +1839,9 @@ textarea {
 }
 
 .ing-source-pill {
-  border: 1px solid rgba(90, 148, 196, 0.35);
-  background: var(--sky-soft);
-  color: #366d9a;
+  border: 1px solid rgba(65, 109, 85, 0.35);
+  background: var(--pine-soft);
+  color: var(--pine);
   font-size: 11px;
   font-weight: 700;
   padding: 2px 7px;
@@ -1632,11 +1851,11 @@ textarea {
 }
 
 .ing-source-pill:hover {
-  background: #d7eaf8;
+  background: #d9eadc;
 }
 
 .wakelock-btn.active {
-  background: linear-gradient(135deg, #f2aa57, #e48e3b);
+  background: var(--terracotta);
   color: #ffffff;
   border-color: transparent;
 }
@@ -1672,7 +1891,7 @@ textarea {
   width: 24px;
   height: 24px;
   border-radius: 50%;
-  background: var(--apron-blue);
+  background: var(--pine);
   color: #ffffff;
   font-size: 12.5px;
   font-weight: 800;
@@ -1712,12 +1931,13 @@ textarea {
 }
 
 .photo-preview-area {
+  padding: 0;
   width: 100%;
   min-height: 150px;
   max-height: 240px;
   border-radius: 14px;
-  border: 1.5px dashed rgba(90, 148, 196, 0.45);
-  background: var(--sky-soft);
+  border: 1.5px dashed rgba(65, 109, 85, 0.45);
+  background: var(--pine-soft);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1732,20 +1952,69 @@ textarea {
   display: block;
 }
 
-.photo-placeholder-inner {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
+.photo-preview-area.illustrated {
+  min-height: 0;
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 8px;
+  background: var(--card-surface);
+  color: var(--text-main);
+  text-align: left;
+  font-size: 14px;
+}
+
+.photo-preview-area.illustrated img {
+  width: min(33%, 108px);
+  aspect-ratio: 4 / 3;
+  border-radius: 10px;
+}
+
+.photo-preview-area small {
+  display: block;
+  font-size: 12px;
+  margin-top: 4px;
+  color: var(--text-muted);
+}
+
+.cover-options {
+  margin-top: 10px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(72px, 30%), 1fr));
   gap: 6px;
-  padding: 20px;
-  text-align: center;
-  font-size: 13.5px;
-  color: #4678a2;
+  max-height: min(34vh, 280px);
+  position: relative;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.cover-options button {
+  border: 2px solid transparent;
+  border-radius: 12px;
+  padding: 0 0 4px;
+  background: var(--card-surface);
+  color: var(--text-sub);
+  cursor: pointer;
+  font-size: 12px;
   font-weight: 600;
 }
 
-.photo-icon {
-  font-size: 28px;
+.cover-options button:hover {
+  border-color: var(--border-warm);
+}
+
+.cover-options button[aria-pressed="true"] {
+  background: var(--pine);
+  color: white;
+  border-color: var(--pine);
+}
+
+.cover-options img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: 10px;
+  margin-bottom: 3px;
 }
 
 .photo-actions-row {
@@ -1786,7 +2055,7 @@ textarea {
 
 .field-group input[type="text"]:focus,
 .field-group textarea:focus {
-  border-color: var(--apron-blue);
+  border-color: var(--pine);
 }
 
 .checkbox-inline {
@@ -1821,7 +2090,7 @@ textarea {
 }
 
 .batch-paste-box {
-  background: var(--sky-soft);
+  background: var(--pine-soft);
   border-radius: 12px;
   padding: 10px;
   display: flex;
@@ -1928,6 +2197,122 @@ textarea {
   gap: 10px;
 }
 
+/* 每张透明图集有 4 × 4 枚独立小图，位置由 food-icons.js 选择。 */
+.food-icon {
+  --size: 24px;
+  display: inline-block;
+  width: var(--size);
+  height: var(--size);
+  flex: none;
+  vertical-align: middle;
+  margin-inline-end: 3px;
+  pointer-events: none;
+  background-size: 400% 400%;
+  background-repeat: no-repeat;
+}
+
+.food-garden { background-image: url(/icons/food/garden.webp); }
+.food-proteins { background-image: url(/icons/food/proteins.webp); }
+.food-fruit { background-image: url(/icons/food/fruit.webp); }
+.food-pantry { background-image: url(/icons/food/pantry.webp); }
+.food-staples { background-image: url(/icons/food/staples.webp); }
+.food-harvest { background-image: url(/icons/food/harvest.webp); }
+.food-market { background-image: url(/icons/food/market.webp); }
+.food-purple-radish {
+  background-image: url(/icons/food/purple-radish.webp);
+  background-size: contain;
+}
+.sourcing-card-title .food-icon { --size: 44px; }
+.fridge-compact-name .food-icon { --size: 38px; }
+.ing-search-link .food-icon { --size: 21px; }
+.tag-chip .food-icon { --size: 20px; margin: 0; }
+.mini-tag .food-icon { --size: 15px; margin: 0; }
+
+.food-picker-heading, .food-picker-toggle, .food-picker-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.food-picker-toggle {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--pine);
+  background: var(--pine-soft);
+  border: none;
+  border-radius: 18px;
+  padding: 4px 12px;
+  min-height: 36px;
+  cursor: pointer;
+}
+
+.food-picker-toggle .food-icon { --size: 28px; }
+
+.food-picker {
+  background: var(--bg-cream);
+  border: 1px solid var(--border-warm);
+  padding: 8px;
+  border-radius: 16px;
+}
+
+.food-picker-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.food-picker-tabs button, .food-picker-grid button {
+  color: var(--text-sub);
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 11px;
+  padding: 4px 0;
+  font-size: 12px;
+  font-weight: 600;
+  min-height: 36px;
+  cursor: pointer;
+}
+
+.food-picker-tabs button[aria-pressed="true"] {
+  background: var(--pine);
+  color: white;
+}
+
+.food-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  margin-block: 7px;
+}
+
+.food-picker-grid button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: var(--card-surface);
+}
+
+.food-picker-grid .food-icon { --size: 40px; margin: 0; }
+
+.food-picker-grid button:is(:hover, [aria-pressed="true"]) {
+  color: var(--pine-hover);
+  border-color: var(--pine);
+  background: var(--pine-soft);
+}
+
+.food-picker-foot {
+  padding-inline: 6px;
+  font-size: 12px;
+  color: var(--text-sub);
+}
+
+.food-picker-foot button:disabled { display: none; }
+
+@media (min-width: 650px) {
+  .food-picker-tabs, .food-picker-grid { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+}
+
 .sourcing-card-title-row {
   display: flex;
   align-items: center;
@@ -1961,8 +2346,8 @@ textarea {
 }
 
 .sourcing-rating-badge.try {
-  background: var(--sky-soft);
-  color: #3f75a2;
+  background: var(--pine-soft);
+  color: var(--pine);
 }
 
 .sourcing-channel-pill {
@@ -1973,9 +2358,9 @@ textarea {
   font-weight: 700;
   padding: 3px 10px;
   border-radius: 999px;
-  background: var(--sky-soft);
-  color: #356c99;
-  border: 1px solid rgba(90, 148, 196, 0.26);
+  background: var(--pine-soft);
+  color: var(--pine);
+  border: 1px solid rgba(65, 109, 85, 0.26);
   white-space: nowrap;
 }
 
@@ -2046,7 +2431,7 @@ textarea {
 
 .field-group input[type="date"]:focus,
 .field-group input[type="number"]:focus {
-  border-color: var(--apron-blue);
+  border-color: var(--pine);
 }
 
 /* 冰箱屯粮管理 & 饮食统计 */
@@ -2094,8 +2479,8 @@ textarea {
 }
 
 .zone-summary-card.active {
-  border-color: var(--apron-blue);
-  background: var(--sky-soft);
+  border-color: var(--pine);
+  background: var(--pine-soft);
 }
 
 .zone-summary-title {
@@ -2244,6 +2629,25 @@ textarea {
   text-overflow: ellipsis;
 }
 
+.fridge-compact-actions .line-icon,
+.sourcing-card-actions .line-icon,
+.sourcing-group-header .line-icon {
+  width: 16px;
+  height: 16px;
+  vertical-align: -0.25em;
+  pointer-events: none;
+}
+
+.fridge-compact-actions .icon-mini-btn {
+  border-color: transparent;
+  color: var(--text-sub);
+  background: transparent;
+}
+
+.fridge-compact-actions .icon-mini-btn.danger {
+  color: #ae4938;
+}
+
 .fridge-compact-actions {
   display: flex;
   align-items: center;
@@ -2274,8 +2678,8 @@ textarea {
 }
 
 .icon-mini-btn:hover {
-  background: var(--sky-soft);
-  border-color: rgba(90, 148, 196, 0.45);
+  background: var(--pine-soft);
+  border-color: rgba(65, 109, 85, 0.45);
 }
 
 .icon-mini-btn.danger:hover {
@@ -2287,8 +2691,8 @@ textarea {
   margin-top: 4px;
   padding: 8px 11px;
   border-radius: 12px;
-  background: var(--sky-soft);
-  border: 1px solid rgba(90, 148, 196, 0.32);
+  background: var(--pine-soft);
+  border: 1px solid rgba(65, 109, 85, 0.32);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2296,7 +2700,7 @@ textarea {
   gap: 8px;
   font-size: 12.5px;
   font-weight: 600;
-  color: #356c99;
+  color: var(--pine);
 }
 
 .fridge-card {
@@ -2408,13 +2812,13 @@ textarea {
 }
 
 .stats-advice-banner {
-  background: var(--sky-soft);
-  border: 1px solid rgba(90, 148, 196, 0.28);
+  background: var(--pine-soft);
+  border: 1px solid rgba(65, 109, 85, 0.28);
   border-radius: 16px;
   padding: 11px 14px;
   font-size: 13.5px;
   font-weight: 600;
-  color: #356c99;
+  color: var(--pine);
   margin-bottom: 14px;
 }
 
@@ -2455,7 +2859,7 @@ textarea {
 .stats-bar-fill {
   height: 100%;
   border-radius: 999px;
-  background: linear-gradient(90deg, #6ba5d4, #e69b4a);
+  background: linear-gradient(90deg, #679978, #ebb161);
 }
 
 .stats-top-row {
@@ -2521,7 +2925,7 @@ textarea {
 }
 
 .fridge-ledger-search-wrap input:focus {
-  border-color: var(--apron-blue);
+  border-color: var(--pine);
 }
 
 .fridge-logs-list {
@@ -2962,9 +3366,9 @@ textarea {
 }
 
 .sourcing-tag-pill {
-  border: 1px solid rgba(90, 148, 196, 0.25);
-  background: var(--sky-soft);
-  color: #3a719e;
+  border: 1px solid rgba(65, 109, 85, 0.25);
+  background: var(--pine-soft);
+  color: var(--pine);
   font-size: 11.5px;
   font-weight: 700;
   padding: 2px 9px;
@@ -2973,7 +3377,7 @@ textarea {
 }
 
 .sourcing-tag-pill:hover {
-  background: #d9ebf8;
+  background: #d9eadc;
 }
 
 .sourcing-shop-btn {
@@ -2987,7 +3391,7 @@ textarea {
 }
 
 .sourcing-shop-btn:hover {
-  color: var(--apron-blue);
+  color: var(--pine);
 }
 
 .sourcing-bundle-pill {
@@ -3101,9 +3505,9 @@ textarea {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  border: 1px solid rgba(90, 148, 196, 0.35);
-  background: var(--sky-soft);
-  color: #356c99;
+  border: 1px solid rgba(65, 109, 85, 0.35);
+  background: var(--pine-soft);
+  color: var(--pine);
   border-radius: 999px;
   padding: 3px 10px;
   font-size: 12px;
@@ -3112,7 +3516,7 @@ textarea {
 }
 
 .step-timer-btn:hover {
-  background: #d7eaf8;
+  background: #d9eadc;
 }
 
 /* 悬浮多锅倒计时条 */
@@ -3137,7 +3541,7 @@ textarea {
   gap: 8px;
   background: rgba(255, 252, 246, 0.96);
   backdrop-filter: blur(10px);
-  border: 2px solid var(--apron-blue);
+  border: 2px solid var(--pine);
   border-radius: 999px;
   padding: 6px 10px 6px 12px;
   box-shadow: var(--shadow-float);
@@ -3188,7 +3592,7 @@ textarea {
 .timer-clock {
   font-variant-numeric: tabular-nums;
   font-weight: 800;
-  color: #356c99;
+  color: var(--pine);
 }
 
 .cooking-timer-pill.finished .timer-clock {
@@ -3217,8 +3621,8 @@ textarea {
 
 /* 整段粘贴 & 拖拽传图 & 导入选项 */
 .smart-paste-card {
-  background: #f3f9fd;
-  border: 1px solid rgba(90, 148, 196, 0.28);
+  background: #f3f8ef;
+  border: 1px solid rgba(65, 109, 85, 0.28);
   border-radius: 16px;
   padding: 11px 12px;
 }
@@ -3251,24 +3655,22 @@ textarea {
 }
 
 /* 平板 & 桌面端自适应 */
-@media (max-width: 420px) {
-  .island-sky-inner, .workspace-grid {
-    padding-left: 12px;
-    padding-right: 12px;
+@media (max-width: 480px) {
+  .cabin-inner, .workspace-grid {
+    padding-left: max(12px, env(safe-area-inset-left));
+    padding-right: max(12px, env(safe-area-inset-right));
   }
   .header-top-row, .brand-cluster, .header-actions, .search-toolbar {
     gap: 6px;
   }
-  .sync-status {
+  .sync-status, .guest-badge {
     font-size: 11px;
     padding: 4px 6px;
   }
   .mode-pill {
+    font-size: 13px;
     padding: 8px;
     gap: 4px;
-  }
-  .sky-icon-btn {
-    display: none;
   }
   .recipe-grid {
     gap: 10px;
@@ -3284,6 +3686,10 @@ textarea {
   }
   .recipe-card-body {
     padding: 10px;
+    gap: 6px;
+  }
+  .recipe-card-ings {
+    font-size: 12px;
   }
   .zone-summary-card {
     padding: 10px 8px;
@@ -3294,9 +3700,29 @@ textarea {
   .fridge-subtabs .mini-pill-btn {
     padding: 6px 8px;
   }
-  .recipe-cover-fallback {
-    padding-top: 21px;
-    background-size: 24px 24px;
+}
+
+@media (max-width: 420px) {
+  .sky-icon-btn {
+    display: none;
+  }
+}
+
+@media (max-width: 374px) {
+  .brand-name {
+    font-size: 16px;
+  }
+}
+
+@media (max-width: 359px) {
+  .brand-seal {
+    display: none;
+  }
+  .card-wish-btn {
+    padding: 6px 7px;
+  }
+  .card-badge-draft {
+    padding-inline: 4px;
   }
 }
 
@@ -3339,30 +3765,11 @@ textarea {
 }
 
 @media (min-width: 1020px) {
-  .island-sky-inner {
-    padding-top: 12px;
-    padding-bottom: 16px;
-  }
-  .ameibao-island-nest {
-    margin: -32px auto 0;
-    width: fit-content;
-    max-width: 52%;
-  }
-  .ameibao-peek-trigger {
-    margin-bottom: -33px;
-  }
-  .header-ameibao {
-    width: 128px;
-    height: 128px;
-  }
-  .speech-bubble {
-    font-size: 15px;
-    padding: 13px 19px;
-    max-width: 340px;
-  }
-  .desktop-section-tabs-wrap {
+  .desktop-section-tabs {
     display: flex;
-    justify-content: flex-start;
+  }
+  .header-top-row {
+    padding-block: 13px;
   }
   .workspace-grid {
     grid-template-columns: minmax(0, 1fr) 370px;
@@ -3374,7 +3781,7 @@ textarea {
   .workspace-grid.fridge-layout {
     grid-template-columns: minmax(0, 1fr);
   }
-  .workspace-grid.guest-layout .recipe-grid {
+  .workspace-grid.guest-layout .recipe-grid:not(.list-mode) {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
   .workspace-grid.sourcing-layout .sourcing-grid,

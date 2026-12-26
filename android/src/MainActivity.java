@@ -45,14 +45,14 @@ public final class MainActivity extends Activity {
         db = new KitchenDb(getApplicationContext());
         web = new WebView(this);
         media = new Media(this, web);
-        web.setBackgroundColor(0xfffcfaf5);
-        getWindow().setStatusBarColor(0xffc3e2ef);
-        getWindow().setNavigationBarColor(0xfffcfaf5);
+        web.setBackgroundColor(0xfffff9ee);
+        getWindow().setStatusBarColor(0xfffff9ee);
+        getWindow().setNavigationBarColor(0xfffff9ee);
         View decor = getWindow().getDecorView();
         decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR |
                 View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         if (Build.VERSION.SDK_INT >= 35) {
-            decor.setBackgroundColor(0xffc3e2ef);
+            decor.setBackgroundColor(0xfffff9ee);
             decor.setOnApplyWindowInsetsListener((view, insets) -> {
                 android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars()
                         | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
@@ -136,6 +136,7 @@ public final class MainActivity extends Activity {
                 else if (path.endsWith(".css")) mime = "text/css";
                 else if (path.endsWith(".svg")) mime = "image/svg+xml";
                 else if (path.endsWith(".png")) mime = "image/png";
+                else if (path.endsWith(".webp")) mime = "image/webp";
                 else return missing();
                 return response(mime, getAssets().open(path.substring(1)));
             } catch (IOException | RuntimeException error) {

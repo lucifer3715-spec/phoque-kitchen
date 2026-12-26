@@ -1,0 +1,521 @@
+/* 安卓本地版和网页版 ?room=1 使用小屋，业务页面保留自己的工具栏。 */
+.lodge-preview .cabin-scene,
+.lodge-preview .brand-name,
+.lodge-preview .brand-seal { display: none; }
+#little-lodge [hidden],
+#little-lodge[hidden] { display: none !important; }
+
+body.in-lodge { overflow: hidden; overscroll-behavior: none; }
+.in-lodge #app-shell { visibility: hidden; }
+.lodge-home-btn, #little-lodge button {
+  appearance: none;
+  font: inherit;
+  cursor: pointer;
+  border: 0;
+  padding: 0;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+button.lodge-home-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  border-radius: 14px;
+  color: #fffaf0;
+  background: #774125;
+  box-shadow: 0 3px #532d1e;
+  font-size: 14px;
+  font-weight: bold;
+  padding: 5px 14px;
+}
+
+#little-lodge {
+  --scene: url(./lodge.webp);
+  --wood: #30180ecf;
+  --rim: #ffdb9b85;
+  --cream: #fff4d0;
+  position: fixed;
+  z-index: 55;
+  inset: 0;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  color: var(--cream);
+  background: #331709;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  animation: lodge-enter .48s ease-out;
+}
+#little-lodge.tall { --scene: url(./lodge-tall.webp); }
+#little-lodge.daylight { --scene: url(./morning-wide.webp); }
+#little-lodge.daylight.tall { --scene: url(./morning-tall.webp); }
+#little-lodge::before {
+  content: "";
+  position: absolute;
+  inset: -30px;
+  background: var(--scene) center/cover;
+  filter: blur(18px) brightness(.42);
+}
+
+.lodge-stage {
+  position: relative;
+  width: min(100vw, 212vh);
+  height: min(100vh, 78vw);
+  width: min(100vw, 212dvh);
+  height: min(100dvh, 78vw);
+  background: var(--scene) center / 100% 100% no-repeat;
+  box-shadow: 0 0 70px #170a05db;
+  isolation: isolate;
+}
+.tall .lodge-stage {
+  width: min(100vw, 72vh);
+  height: min(100vh, 218vw);
+  width: min(100vw, 72dvh);
+  height: min(100dvh, 218vw);
+}
+.lodge-stage::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at center, transparent 60%, #230d0026),
+              linear-gradient(#1f0c0059, transparent 15%, transparent 85%, #1f0c004f);
+  pointer-events: none;
+}
+.lodge-stage canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.lodge-hud {
+  position: absolute;
+  z-index: 6;
+  top: max(18px, env(safe-area-inset-top));
+  left: max(22px, env(safe-area-inset-left));
+  right: max(22px, env(safe-area-inset-right));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.lodge-title, .lodge-tools {
+  display: flex;
+  align-items: center;
+  border-radius: 15px;
+  border: 1px solid var(--rim);
+  background: var(--wood);
+  box-shadow: 0 3px 0 #210b04a6, inset 0 0 0 3px #ffcb800d;
+  backdrop-filter: blur(7px);
+}
+#little-lodge .lodge-title {
+  pointer-events: auto;
+  border: 1px solid var(--rim);
+  color: var(--cream);
+  gap: 8px;
+  padding: 9px 17px;
+  letter-spacing: .06em;
+  font-size: clamp(14px, 1.4vw, 19px);
+  line-height: 1.5;
+  font-weight: 800;
+  text-shadow: 0 2px #211007;
+}
+.lodge-title svg { color: #ffcf70; }
+.lodge-tools { pointer-events: auto; }
+#little-lodge .lodge-tools button {
+  width: 46px;
+  height: 46px;
+  color: inherit;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  background: transparent;
+}
+#little-lodge .lodge-tools button:hover { background: #ffdc8221; }
+.lodge-home-btn svg, .lodge-tools svg, .lodge-title svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.lodge-tools [data-tool=motion] svg { width: 17px; stroke-width: 3.5; }
+#little-lodge button:focus-visible { outline: 3px solid #ffe6a8; outline-offset: 3px; }
+#little-lodge .lodge-object, #little-lodge .lodge-seal {
+  position: absolute;
+  background: none;
+  z-index: 1;
+  border-radius: 13%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  color: #4e2515;
+}
+#little-lodge .lodge-seal {
+  transform: translate(-50%,-100%);
+  z-index: 1;
+  border-radius: 50%;
+}
+.lodge-tag {
+  position: relative;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 6px;
+  padding: 5px 14px;
+  border-radius: 11px;
+  background: linear-gradient(#fff5d6, #ffdfa5);
+  box-shadow: inset 0 0 0 2px #fff6d7cc, 0 3px 0 #663517, 0 6px 12px #230b0080;
+  border: 2px solid #65391d;
+  font-size: clamp(14px, 1.23vw, 19px);
+  font-weight: 800;
+  line-height: 1.5;
+  white-space: nowrap;
+  transform: translateY(50%);
+  transition: transform .18s, opacity .18s, translate .3s ease-out;
+}
+.near-fridge [data-place=fridge] .lodge-tag,
+.near-stove [data-place=stove] .lodge-tag { translate: 0 -16vh; }
+.tall .near-fridge [data-place=fridge] .lodge-tag { translate: 0 -5vh; }
+#little-lodge .lodge-object:not(.lodge-action) { z-index: 2; }
+.lodge-tag::before {
+  content: "";
+  position: absolute;
+  top: -8px;
+  width: 12px;
+  height: 12px;
+  left: 50%;
+  background: #fff3cf;
+  border-left: 2px solid #65391d;
+  border-top: 2px solid #65391d;
+  transform: translateX(-50%) rotate(45deg);
+}
+.lodge-tag b {
+  background: #b2422b;
+  color: white;
+  text-align: center;
+  font-size: .85em;
+  min-width: 1.55em;
+  border-radius: 2em;
+  padding-inline: 3px;
+}
+.no-tags .lodge-tag, .lodge-action .lodge-tag { opacity: 0; }
+.lodge-action .lodge-tag { pointer-events: none; }
+.lodge-action::after {
+  content: "✦";
+  pointer-events: none;
+  position: absolute;
+  top: 40%;
+  right: 15%;
+  color: #fffbe5;
+  font-size: clamp(16px,1.8vw,30px);
+  text-shadow: 0 1px 3px #763e11, 0 0 6px #ffa928, 0 0 14px #fffc71;
+  animation: lodge-twinkle 3s ease-in-out infinite;
+}
+.lodge-action[data-place=hearth]::after { animation-delay: -1.5s; }
+.no-tags .lodge-action::after { display: none; }
+#little-lodge .lodge-object:focus-visible .lodge-tag { opacity: 1; }
+@media (hover:hover) {
+  .lodge-object:hover .lodge-tag { opacity: 1; transform: translateY(42%) scale(1.06); }
+  .lodge-object:hover { filter: brightness(1.05); }
+}
+.lodge-object:active .lodge-tag { transform: translateY(53%) scale(.97); }
+.lodge-talk {
+  position: absolute;
+  pointer-events: none;
+  z-index: 5;
+  left: 50%;
+  bottom: 5%;
+  transform: translateX(-50%);
+  color: #fff6d7;
+  font-size: clamp(14px, 1.22vw, 19px);
+  letter-spacing: .04em;
+  font-weight: 700;
+  background: var(--wood);
+  border: 1px solid var(--rim);
+  border-radius: 17px;
+  padding: 10px 22px;
+  max-width: 86%;
+  width: max-content;
+  text-align: center;
+  animation: lodge-enter .2s ease-out;
+}
+.tall .lodge-talk { bottom: max(2.8%,env(safe-area-inset-bottom)); padding: 8px 15px; }
+.still .lodge-action::after { animation-play-state: paused; }
+@keyframes lodge-twinkle { 0%, 100% {opacity: .42; scale: .8} 50% {opacity: 1; scale: 1.1} }
+@keyframes lodge-enter { from {opacity: 0} to {opacity: 1} }
+@media (max-width: 760px), (max-height:500px) {
+  .lodge-hud { left: max(10px,env(safe-area-inset-left)); right: max(10px,env(safe-area-inset-right)); top: max(10px,env(safe-area-inset-top)); }
+  #little-lodge .lodge-tools button { width: 40px; height: 40px; }
+  .lodge-tools svg { width: 18px; height: 18px; }
+  #little-lodge .lodge-title { padding: 9px 11px; gap: 5px; }
+  .lodge-tag { font-size: 13px; padding: 4px 10px; border-radius: 10px; }
+}
+@media (max-width: 370px), (max-height: 420px) {
+  #little-lodge .lodge-title { letter-spacing: 0; font-size: 13px; }
+  .lodge-tag { font-size: 12px; padding: 3px 8px; }
+  #little-lodge .lodge-tools button { width: 36px; height: 36px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #little-lodge, .lodge-talk, .lodge-action::after { animation: none; }
+  #little-lodge .lodge-tag { transition: none; }
+}
+
+/* 画稿里的冰箱门沿右侧铰链打开，内胆的四层由当前库存填充。 */
+.icebox {
+  position: absolute;
+  top: 19.8%;
+  left: 24.5%;
+  width: 10%;
+  height: 35.2%;
+  perspective: 40vw;
+  visibility: hidden;
+  transition: visibility 0s .45s;
+  pointer-events: none;
+}
+.tall .icebox { top: 22.9%; left: 7.7%; width: 16.6%; height: 19.4%; perspective: 78vw; }
+.family:is(.opening,.checking) .icebox { visibility: visible; transition-delay: 0s; }
+.icebox-lining, .icebox-door {
+  position: absolute;
+  inset: 0;
+  border-radius: 12% 12% 5% 5% / 7% 7% 3% 3%;
+}
+.icebox-lining {
+  display: grid;
+  grid-template-rows: 37% 20% 17.5% 17.5%;
+  overflow: hidden;
+  padding: 0 8%;
+  background: url(./icebox.webp) left center / 200% 100%;
+  box-shadow: 0 0 20px #c8fdff87;
+  container-type: inline-size;
+}
+.icebox-lining > div {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-evenly;
+  min-height: 0;
+}
+.icebox-lining > div > span { display: flex; color: #fff; text-shadow: 0 1px 3px #284447; }
+.icebox-lining .food-icon {
+  --size: 34cqw;
+  margin: 0;
+  filter: drop-shadow(0 1px 1px #293f4285);
+}
+.icebox-door {
+  transform-origin: right center;
+  background: var(--scene) 27.22% 30.55% / 1000% 284.1%;
+  transition: transform .44s cubic-bezier(.2,.72,.25,1);
+  transform-style: preserve-3d;
+}
+.tall .icebox-door { background-position: 9.23% 28.41%; background-size: 602.4% 515.46%; }
+.icebox-door::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url(./icebox.webp) right center / 200% 100%;
+  border-radius: inherit;
+  transform: rotateY(180deg);
+  backface-visibility: hidden;
+}
+.family:is(.opening,.checking) .icebox-door { transform: rotateY(121deg); }
+.family:is(.opening,.checking) [data-place=fridge] .lodge-tag { opacity: 0; }
+.icebox-air { position: absolute; inset: 0; }
+.icebox-air i {
+  position: absolute;
+  width: 108%;
+  height: 42%;
+  left: -15%;
+  bottom: 5%;
+  opacity: 0;
+  background: radial-gradient(ellipse, #ffffffe6, #e1ffff80 40%, transparent 69%);
+}
+.icebox-air i:nth-child(2) { left: 20%; bottom: 21%; animation-delay: .29s !important; }
+.icebox-air i:last-child { bottom: 47%; animation-delay: .47s !important; }
+.family:is(.opening,.checking) .icebox-air i { animation: icebox-frost 1.35s .14s ease-out infinite; }
+@keyframes icebox-frost {
+  0% { transform: scale(.55); opacity: 0; }
+  22% { opacity: .94; }
+  100% { transform: translate(-20%,83%) scale(1.7); opacity: 0; }
+}
+.still .icebox, .still .icebox-door { visibility: hidden; transition: none; }
+.lodge-held { display: none; }
+.holding .lodge-held {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  left: 50%;
+  top: 72%;
+  transform: translate(-50%, -50%);
+  width: 38%;
+  height: 42%;
+  color: #522b1d;
+  text-shadow: 0 0 4px white;
+  font-weight: bold;
+  filter: drop-shadow(0 2px 2px #61371479);
+}
+.lodge-held > span { display: contents; }
+.lodge-held .food-icon { width: 100%; height: 100%; margin: 0; }
+.napping .lodge-seal::after {
+  content: "z ᶻ";
+  position: absolute;
+  left: 82%;
+  top: 12%;
+  color: white;
+  font: italic bold clamp(18px,2vw,30px)/1 Georgia,serif;
+  text-shadow: 0 2px 3px #613b4c;
+  animation: seal-dream 2.5s infinite;
+}
+@keyframes seal-dream {
+  0% { opacity: 0; transform: translate(0,30%); }
+  42% { opacity: 1; }
+  100% { opacity: 0; transform: translate(50%,-85%); }
+}
+.still .napping .lodge-seal::after { animation: none; }
+
+/* 在每个业务页面的顶栏下探头，随页面滚动，不挡住搜索、卡片和底部导航。 */
+.lodge-pal {
+  --view: url(./morning-wide.webp);
+  --rim: #e7bb81;
+  --foam: #fff1cd;
+  width: 100%;
+  cursor: pointer;
+  position: relative;
+  display: flex;
+  align-items: center;
+  isolation: isolate;
+  min-height: 94px;
+  padding: 7px 22px 15px 114px;
+  color: #60361c;
+  border: 1px solid var(--rim);
+  border-radius: 19px;
+  background: linear-gradient(95deg, var(--foam) 0%, var(--foam) 42%, transparent 83%),
+              var(--view) 100% 31% / 64% auto no-repeat;
+  box-shadow: 0 3px 0 #7a4223, 0 6px 10px #af744326;
+  overflow: hidden;
+  text-align: left;
+  font: inherit;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+.lodge-pal.night { --view: url(./lodge.webp); }
+.lodge-pal[data-place-type=fridge] { --foam: #d5eff2; --rim: #94bdb9; }
+.lodge-pal[data-place-type=pantry] { --foam: #e3efce; --rim: #bdc995; }
+.lodge-pal[data-place-type=wishlist] { --foam: #ffe0cd; --rim: #e9b88f; }
+.lodge-pal[data-place-type=sourcing] { --foam: #f2e7d8; --rim: #dcb697; }
+.lodge-pal::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 10px;
+  background: linear-gradient(#ffdaa0,#efb472 32%,#9f6237 40%,#c4844e 73%,#995028);
+  box-shadow: 0 -1px 0 #a96840;
+}
+.pal-portrait {
+  position: absolute;
+  left: 16px;
+  bottom: 1px;
+  width: 90px;
+  aspect-ratio: 1;
+  transform-origin: center bottom;
+}
+.pal-portrait span {
+  position: absolute;
+  inset: 0;
+  background: url(./daily.webp) 0 66.66667% / 400% 400% no-repeat;
+  animation: pal-peek 8s step-end infinite;
+}
+@keyframes pal-peek {
+  0%, 32%, 65%, 93% { background-position-x: 0%; }
+  29%, 91% { background-position-x: 66.66667%; }
+  46% { background-position-x: 33.33333%; }
+  76% { background-position-x: 100%; }
+}
+.still .pal-portrait span { animation: none; }
+.pal-speech {
+  text-wrap: pretty;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: #fffefa;
+  padding: 11px 13px 11px 16px;
+  font-size: 16px;
+  line-height: 1.55;
+  font-weight: 650;
+  border-radius: 16px;
+  box-shadow: 0 2px 0 var(--rim);
+  overflow-wrap: anywhere;
+}
+.pal-speech::before {
+  content: "";
+  position: absolute;
+  left: -7px;
+  top: calc(50% - 6px);
+  width: 14px;
+  height: 14px;
+  background: inherit;
+  transform: rotate(45deg);
+  border-radius: 2px;
+}
+.pal-speech svg { width: 16px; height: 16px; flex: none; stroke: #b16d40; fill: none; stroke-width: 2.5; }
+.pal-props {
+  display: flex;
+  margin-left: auto;
+  align-self: end;
+  transform: translateY(8px);
+  filter: drop-shadow(0 2px 2px #5924009e);
+}
+.pal-props .food-icon { --size: 57px; margin: 0 3px; }
+@media (max-width: 960px) {
+  .lodge-pal {
+    min-height: 78px;
+    padding: 6px 12px 13px 88px;
+    background: linear-gradient(115deg,var(--foam) 48%, #fff9ee);
+  }
+  .pal-portrait { left: 6px; width: 75px; }
+  .pal-props { display: none; }
+  .pal-speech { padding: 8px 7px 8px 12px; font-size: 14px; line-height: 1.45; gap: 2px; }
+}
+@media (max-width: 365px) {
+  .lodge-pal { padding-left: 76px; padding-right: 7px; }
+  .pal-portrait { width: 65px; }
+  .pal-speech { font-size: 13px; }
+}
+
+
+.lodge-pal.detail-pal {
+  min-height: 56px;
+  margin: 4px 0 14px;
+  padding: 5px 8px 6px 63px;
+  background: #fff1d6;
+  border-radius: 14px;
+  box-shadow: none;
+}
+.detail-pal .pal-portrait { width: 53px; left: 5px; bottom: 0; }
+.detail-pal .pal-speech { font-size: 13px; line-height: 1.4; padding: 6px 8px; }
+.detail-pal::before { height: 5px; }
+.excited .lodge-seal::before {
+  content: "♥";
+  position: absolute;
+  left: 83%;
+  top: 8%;
+  color: #ff5760;
+  font-size: clamp(22px, 2.6vw, 38px);
+  -webkit-text-stroke: 1px #ffefdf;
+  filter: drop-shadow(0 2px 1px #652612);
+  animation: order-heart 1.14s ease-out 4;
+  pointer-events: none;
+}
+@keyframes order-heart {
+  from { opacity: 0; transform: translateY(15%) scale(.5); }
+  30% { opacity: 1; transform: translateY(-5%) scale(1.16); }
+  to { opacity: 0; transform: translate(50%, -70%) scale(.85); }
+}
+.still .excited .lodge-seal::before { animation: none; }
