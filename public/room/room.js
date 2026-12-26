@@ -8,7 +8,7 @@ const furniture = {
   fridge: { label: "冰箱", wide: [29.5, 52, 12, 19], tall: [16, 40, 21, 22] },
   pantry: { label: "储物柜", wide: [90, 52, 17, 12], tall: [84, 40, 23, 19] },
   stove: { label: "今天吃啥", wide: [73.5, 52, 16, 30], tall: [85, 57, 25, 45] },
-  wishlist: { label: "想吃清单", wide: [88, 86, 22, 60], tall: [81, 86, 34, 69] },
+  sourcing: { label: "去购物", wide: [88, 86, 22, 60], tall: [81, 86, 34, 69] },
   window: { label: "看雪", wide: [50, 37, 21, 10], tall: [50, 26, 34, 12], action: true },
   hearth: { label: "烤火", wide: [12, 49, 18, 27], tall: [49, 45, 32, 32], action: true },
   wood: { label: "取柴添火", wide: [5, 60, 9, 47], tall: [30.5, 49, 14, 40], action: true },
@@ -22,8 +22,7 @@ const paths = {
   pause: "M8 5v14M16 5v14",
   play: "M6 4v16l13-8Z",
   sun: "M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1",
-  moon: "M20 15a9 9 0 0 1-11-11 9 9 0 1 0 11 11Z",
-  bag: "M4 8h16l1 13H3ZM8 10V7a4 4 0 0 1 8 0v3"
+  moon: "M20 15a9 9 0 0 1-11-11 9 9 0 1 0 11 11Z"
 };
 function icon(name) {
   return `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${paths[name]}"/></svg>`;
@@ -64,7 +63,10 @@ export async function createCabin(navigate, { useHistory = true, pickDish } = {}
     <div class="lodge-hud">
       <button type="button" class="lodge-title" data-tool="light"></button>
       <div class="lodge-tools">
-        <button type="button" data-tool="shop" title="买菜好物" aria-label="买菜好物">${icon("bag")}</button>
+        <button type="button" data-tool="wishlist" title="想吃清单" aria-label="想吃清单" hidden>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#nav-heart"/></svg>
+          <b aria-hidden="true" hidden></b>
+        </button>
         <button type="button" data-tool="tags"></button>
         <button type="button" data-tool="motion"></button>
       </div>
@@ -79,6 +81,8 @@ export async function createCabin(navigate, { useHistory = true, pickDish } = {}
   const shell = document.getElementById("app-shell");
   const stage = root.querySelector(".lodge-stage");
   const tools = (id) => root.querySelector(`[data-tool="${id}"]`);
+  const wishlist = tools("wishlist");
+  const badge = wishlist.querySelector("b");
   const spot = (id) => root.querySelector(`[data-place="${id}"]`);
   const portrait = matchMedia("(max-aspect-ratio: 9/10)");
   const pal = createCompanion(document.querySelector(".cabin-inner"));
@@ -129,16 +133,10 @@ export async function createCabin(navigate, { useHistory = true, pickDish } = {}
     kitchen.family = family;
     const order = newOrder(kitchen.wishes, previousOrders);
     previousOrders = family ? kitchen.wishes : null;
-    const basket = spot("wishlist");
-    const label = family ? "想吃清单" : "买菜好物";
-    basket.setAttribute("aria-label", label);
-    const tag = basket.querySelector(".lodge-tag");
-    tag.textContent = label;
-    if (kitchen.wishes.length > 0) {
-      const badge = document.createElement("b");
-      badge.textContent = String(kitchen.wishes.length);
-      tag.append(badge);
-    }
+    const count = kitchen.wishes.length;
+    badge.hidden = !count;
+    badge.textContent = count ? (count > 99 ? "99+" : String(count)) : "";
+    wishlist.title = wishlist.ariaLabel = count ? `想吃清单（${count} 道菜）` : "想吃清单";
     refreshLife();
     if (unlocked && order) {
       lastOrder = order.recipeId;
@@ -246,8 +244,8 @@ export async function createCabin(navigate, { useHistory = true, pickDish } = {}
       animation.interact(target);
       return;
     }
-    if (!family && (target === "fridge" || target === "pantry")) return;
-    const delay = { fridge: 1050, pantry: 1150, catalog: 610, wishlist: 520 }[target];
+    if (!family && (target === "fridge" || target === "pantry" || target === "wishlist")) return;
+    const delay = { fridge: 1050, pantry: 1150, catalog: 610, sourcing: 520 }[target];
     if (delay && !paused && !skipReveal && !repeat &&
         !(target === "fridge" && stage.classList.contains("checking"))) {
       if (target === "fridge") stage.classList.add("opening");
@@ -256,7 +254,6 @@ export async function createCabin(navigate, { useHistory = true, pickDish } = {}
       opening = { target, timer: setTimeout(() => go(target, true), delay) };
       return;
     }
-    if (!family && target === "wishlist") target = "sourcing";
     showHome(false);
     if (useHistory) history.pushState({ cabinPanel: target === "stove" ? "catalog" : target }, "", location.href);
     navigate(target, recipeId);
@@ -281,7 +278,7 @@ export async function createCabin(navigate, { useHistory = true, pickDish } = {}
         return;
       case "motion": paused = !paused; break;
       case "tags": labels = !labels; break;
-      case "shop": return go("sourcing");
+      case "wishlist": return go("wishlist");
     }
     syncTools();
   });
@@ -339,7 +336,7 @@ export async function createCabin(navigate, { useHistory = true, pickDish } = {}
       family = role === "family";
       stage.classList.toggle("family", family);
       spot("fridge").hidden = spot("pantry").hidden = !family;
-      tools("shop").hidden = !family;
+      wishlist.hidden = !family;
       if (!unlocked && startAtHome) {
         if (useHistory) history.replaceState({ cabinHome: true }, "", location.href);
         showHome(true);

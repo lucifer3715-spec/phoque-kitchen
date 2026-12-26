@@ -310,7 +310,7 @@ export function startScene(stage) {
     say,
     reveal(target) {
       stage.classList.toggle("turning", target === "catalog");
-      stage.classList.toggle("rocking", target === "wishlist");
+      stage.classList.toggle("rocking", target === "sourcing");
       props.reveal(target);
       if (paused) paint();
     },

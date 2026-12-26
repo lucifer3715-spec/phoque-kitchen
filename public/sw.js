@@ -1,4 +1,4 @@
-const SHELL_CACHE = "ameibao-shell-v25";
+const SHELL_CACHE = "ameibao-shell-v26";
 const IMAGE_CACHE = "ameibao-images-v2";
 const MAX_CACHED_IMAGES = 160;
 const pendingShares = new Map();

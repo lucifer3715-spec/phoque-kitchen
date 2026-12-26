@@ -147,6 +147,21 @@ button.lodge-home-btn {
   stroke-linejoin: round;
 }
 .lodge-tools [data-tool=motion] svg { width: 17px; stroke-width: 3.5; }
+.lodge-tools [data-tool=wishlist] { position: relative; }
+.lodge-tools [data-tool=wishlist] b {
+  position: absolute;
+  top: -4px;
+  right: -3px;
+  background: #b2422b;
+  color: #fff9dd;
+  box-shadow: 0 0 0 1px #ffe2a3;
+  text-align: center;
+  font-size: 10px;
+  line-height: 1.55;
+  min-width: 1.55em;
+  border-radius: 2em;
+  padding-inline: 3px;
+}
 #little-lodge button:focus-visible { outline: 3px solid #ffe6a8; outline-offset: 3px; }
 #little-lodge .lodge-object, #little-lodge .lodge-seal {
   position: absolute;
@@ -198,15 +213,6 @@ button.lodge-home-btn {
   border-top: 2px solid #65391d;
   transform: translateX(-50%) rotate(45deg);
 }
-.lodge-tag b {
-  background: #b2422b;
-  color: white;
-  text-align: center;
-  font-size: .85em;
-  min-width: 1.55em;
-  border-radius: 2em;
-  padding-inline: 3px;
-}
 .no-tags .lodge-tag, .lodge-action .lodge-tag { opacity: 0; }
 .lodge-action .lodge-tag { pointer-events: none; }
 .lodge-action::after {
@@ -227,7 +233,7 @@ button.lodge-home-btn {
 .lodge-action:is([data-place=wood],[data-place=logs]) .lodge-tag { transform: translateY(100%); }
 #little-lodge:not(.tall) [data-place=wood] .lodge-tag { margin-left: 36px; }
 .turning [data-place=catalog] .lodge-tag,
-.rocking [data-place=wishlist] .lodge-tag,
+.rocking [data-place=sourcing] .lodge-tag,
 .tall .serving [data-place=pantry] .lodge-tag { opacity: 0; }
 
 /* 菜从红锅上方升起，图和菜名共用一个点击区。 */

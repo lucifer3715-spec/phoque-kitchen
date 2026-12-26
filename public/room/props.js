@@ -120,7 +120,7 @@ export function createProps(repaint) {
       if (!name) return;
       const art = outlines[screen];
       if (!image.naturalWidth || !image.complete) return;
-      if (name === "wishlist") rockBasket(ctx, image, art.basket, Math.min(1, elapsed / 480));
+      if (name === "sourcing") rockBasket(ctx, image, art.basket, Math.min(1, elapsed / 480));
       if (name === "stove") liftLid(ctx, image, art.pot, paused ? 1 : elapsed / 380, time);
     }
   };
