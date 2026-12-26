@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 210" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="oak" x2=".25" y2="1">
+      <stop stop-color="#ffbf59"/>
+      <stop offset=".22" stop-color="#c4651d"/>
+      <stop offset=".61" stop-color="#a84511"/>
+      <stop offset=".87" stop-color="#ef9638"/>
+      <stop offset="1" stop-color="#a94e13"/>
+    </linearGradient>
+    <linearGradient id="glass" x1=".1" x2=".97" y2=".83">
+      <stop stop-color="#35170e" stop-opacity=".58"/>
+      <stop offset=".23" stop-color="#ffcf76" stop-opacity=".09"/>
+      <stop offset=".6" stop-color="#753e22" stop-opacity=".14"/>
+      <stop offset="1" stop-color="#411904" stop-opacity=".44"/>
+    </linearGradient>
+    <radialGradient id="brass" cx=".36" cy=".26" r=".72">
+      <stop stop-color="#fffbd1"/>
+      <stop offset=".29" stop-color="#ffdb73"/>
+      <stop offset=".61" stop-color="#e3901b"/>
+      <stop offset=".86" stop-color="#853808"/>
+      <stop offset="1" stop-color="#f6af39"/>
+    </radialGradient>
+    <path id="pane" d="M10 33Q18 13 49 11H89V198H10Z"/>
+    <clipPath id="inside"><use href="#pane"/></clipPath>
+    <g id="hinge" stroke="#411904" stroke-width="1.8">
+      <path d="M0 0H6V16H0Z" fill="url(#brass)"/>
+      <path d="M0 4H6M0 12H6"/>
+    </g>
+  </defs>
+  <use href="#pane" fill="url(#glass)"/>
+  <g clip-path="url(#inside)" fill="#fff6d3">
+    <path opacity=".16" d="M-10 94L53 6H71L-10 122ZM0 128L87 9H91L0 136Z"/>
+    <path opacity=".08" d="M19 207L92 100V125L36 207Z"/>
+  </g>
+  <path d="M2 29Q15 3 47 2H99V208H2ZM10 33Q18 13 49 11H89V198H10Z"
+        fill="url(#oak)" fill-rule="evenodd" stroke="#572109" stroke-width="2"/>
+  <path d="M4 191V30Q19 4 48 4H96M13 201H91V20" stroke="#ffc268" stroke-width="2.5" fill="none"/>
+  <path d="M8 37V75M6 134V185M94 8V60M97 129V205H40M19 205H30"
+        fill="none" stroke="#82310b" stroke-width="1.5"/>
+  <use href="#hinge" y="43"/>
+  <use href="#hinge" y="158"/>
+  <path d="M93 93L99 102V116L93 125L87 116V102Z" fill="#86380e" stroke="#582004" stroke-width="2"/>
+  <circle cx="91" cy="110" r="7.8" fill="#4b1607"/>
+  <circle cx="91" cy="108" r="6" fill="url(#brass)"/>
+  <path d="M88 105H91" stroke="#fffbce" stroke-width="2"/>
+</svg>

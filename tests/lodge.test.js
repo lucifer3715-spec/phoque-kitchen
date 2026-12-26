@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { dayPart, fridgeShelves, newOrder, pageTips, recipeTips, reminderFor, routine } from "../public/room/life.js";
+import { dayPart, fridgeShelves, newOrder, pageTips, pantryTray, recipeTips, reminderFor, routine } from "../public/room/life.js";
 
 test("小屋在本地早晚切换灯光，饭点先翻书，深夜先打盹", () => {
   assert.equal(dayPart(5).light, false);
@@ -24,6 +24,16 @@ test("开门只陈列实际冷藏冷冻食材，不重复展示同名分包，�
   assert.deepEqual(fridgeShelves(stock), [[freezer], [fridge], [], []]);
   assert.deepEqual(fridgeShelves([]).flat(), []);
   assert.deepEqual(stock, original);
+});
+
+test("储物柜托盘只取常温食材，同名分包只展示一次，空柜不补示例", () => {
+  const rice = { name: "大米", zone: "pantry", iconId: "rice" };
+  const cold = { name: "牛奶", zone: "chiller" };
+  const items = ["红豆", "面粉", "香菇", "花生"].map(name => ({ name, zone: "pantry" }));
+  const stock = Object.freeze([cold, rice, { ...rice }, ...items]);
+  assert.deepEqual(pantryTray(stock), [rice, ...items.slice(0, 3)]);
+  assert.deepEqual(pantryTray([cold, { name: "水饺", zone: "freezer" }]), []);
+  assert.deepEqual(pantryTray([]), []);
 });
 
 test("食材提示沿用检查天数，优先待检查项，按当前筛选选择内容", () => {

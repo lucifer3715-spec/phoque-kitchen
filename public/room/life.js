@@ -65,12 +65,19 @@ export function reminderFor(items, now = Date.now()) {
   return nearest;
 }
 
-// 小冰箱只陈列冷冻、冷藏食材，每种取一份。清单仍显示全部库存。
-export function fridgeShelves(items) {
-  const byZone = (zone) => Array.from(new Map(items.filter(i => i.zone === zone)
+// 家具里按温区陈列，每种食材只取一份。库存页仍保留每个分包。
+function byZone(items, zone) {
+  return Array.from(new Map(items.filter(i => i.zone === zone)
     .map(item => [item.name, item])).values());
-  const frozen = byZone("freezer");
-  const chilled = byZone("chiller");
+}
+
+export function pantryTray(items) {
+  return byZone(items, "pantry").slice(0, 4);
+}
+
+export function fridgeShelves(items) {
+  const frozen = byZone(items, "freezer");
+  const chilled = byZone(items, "chiller");
   const shelf = (list) => list.splice(0, 3);
   return [shelf(frozen), shelf(chilled), shelf(chilled), shelf(chilled)];
 }

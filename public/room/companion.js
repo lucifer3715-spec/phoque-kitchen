@@ -1,5 +1,5 @@
 import { foodIcon } from "../js/food-icons.js";
-import { dayPart, fridgeShelves, pageTips, recipeTips } from "./life.js";
+import { dayPart, fridgeShelves, pageTips, pantryTray, recipeTips } from "./life.js";
 
 function ingredient(item) {
   const el = document.createElement("span");
@@ -118,7 +118,15 @@ export function createCompanion(host) {
   };
 }
 
-export function createIcebox(stage) {
+export function createStorage(stage) {
+  const cabinet = document.createElement("div");
+  cabinet.className = "lodge-cupboard";
+  cabinet.setAttribute("aria-hidden", "true");
+  cabinet.innerHTML = `
+    <div class="cupboard-tray"></div>
+    <div class="cupboard-door"></div>
+    <div class="cupboard-door right"></div>`;
+  const tray = cabinet.querySelector(".cupboard-tray");
   const box = document.createElement("div");
   box.className = "icebox";
   box.setAttribute("aria-hidden", "true");
@@ -126,7 +134,7 @@ export function createIcebox(stage) {
     <div class="icebox-lining"></div>
     <div class="icebox-door"></div>
     <div class="icebox-air"><i></i><i></i><i></i></div>`;
-  stage.prepend(box);
+  stage.prepend(box, cabinet);
   const lining = box.querySelector(".icebox-lining");
   const held = document.createElement("span");
   held.className = "lodge-held";
@@ -138,6 +146,7 @@ export function createIcebox(stage) {
       const id = JSON.stringify([stock.map(i => [i.name, i.zone, i.foodGroup, i.iconId]), reminder?.item]);
       if (id === key) return;
       key = id;
+      tray.replaceChildren(...pantryTray(stock).map(ingredient));
       lining.replaceChildren(...fridgeShelves(stock).map(items => {
         const shelf = document.createElement("div");
         shelf.replaceChildren(...items.map(ingredient));

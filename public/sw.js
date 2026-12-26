@@ -1,4 +1,4 @@
-const SHELL_CACHE = "ameibao-shell-v24";
+const SHELL_CACHE = "ameibao-shell-v25";
 const IMAGE_CACHE = "ameibao-images-v2";
 const MAX_CACHED_IMAGES = 160;
 const pendingShares = new Map();
@@ -35,6 +35,7 @@ const SHELL_ASSETS = [
   "/room/ameibao.webp",
   "/room/daily.webp",
   "/room/icebox.webp",
+  "/room/cupboard-door.svg",
   "/icons/cabin/basket.webp",
   "/icons/cabin/book.webp",
   "/icons/cabin/dish-bao.webp",

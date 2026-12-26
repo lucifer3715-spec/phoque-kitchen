@@ -346,6 +346,95 @@ button.lodge-home-btn {
   #little-lodge .lodge-tag { transition: none; }
 }
 
+/* 两扇玻璃门沿画稿的左右立柱打开。罐子架沿用昼夜原画。 */
+#little-lodge [data-place=pantry]::after {
+  /* 柜底最后一排抽屉在路标下方，也可点击。 */
+  content: "";
+  position: absolute;
+  inset: 100% 0 -12%;
+}
+.lodge-cupboard {
+  position: absolute;
+  left: 83.49%;
+  top: 13.8%;
+  width: 14.24%;
+  height: 26%;
+  container-type: inline-size;
+  pointer-events: none;
+}
+.tall .lodge-cupboard { left: 74.4%; top: 21.23%; width: 19%; height: 12.2%; }
+.cupboard-door {
+  position: absolute;
+  inset: 0 50% 0 0;
+  transform-origin: left;
+  transform: perspective(410cqw) rotateY(0);
+  transition: transform .42s cubic-bezier(.24,.72,.25,1);
+}
+.cupboard-door::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url(./cupboard-door.svg) center / 100% 100% no-repeat;
+}
+.cupboard-door.right { inset: 0 0 0 50%; transform-origin: right; }
+.cupboard-door.right::before { transform: scaleX(-1); }
+.lodge-cupboard::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 14% 14% 3% 3%;
+  background: linear-gradient(#ffad40a8, #ffd26f19 22%, #ffc45b23 90%, #ffb44275);
+  box-shadow: inset 0 1cqw 8cqw #ffd36b, 0 0 10cqw #ffbd525c;
+  opacity: 0;
+  transition: opacity .25s;
+}
+.cupboard-tray {
+  position: absolute;
+  left: -3%;
+  top: 91%;
+  width: 106%;
+  height: 27cqw;
+  display: flex;
+  justify-content: space-evenly;
+  align-items: end;
+  padding-bottom: 4cqw;
+  color: #fff7c7;
+  font-size: 12cqw;
+  font-weight: 700;
+  text-shadow: 0 1px 2px #471800;
+  opacity: 0;
+  transform: translateY(-44%) scale(.83);
+  transition: transform .16s ease-in, opacity .13s;
+}
+.cupboard-tray::before {
+  content: "";
+  position: absolute;
+  inset: 55% 0 0;
+  border-radius: 4% / 22%;
+  background: linear-gradient(#914716, #eea440 56%, #ffe589 58% 65%, #ba5b16 67%, #77300b);
+  box-shadow: 0 0 0 1cqw #632408, 0 4cqw 4cqw #280e0299;
+  transform: perspective(80cqw) rotateX(34deg);
+}
+.cupboard-tray > span { display: flex; position: relative; }
+.cupboard-tray .food-icon { --size: 25cqw; margin: 0; filter: drop-shadow(0 1cqw 1cqw #582304ab); }
+.family.opening-pantry .cupboard-door {
+  transform: perspective(410cqw) rotateY(-117deg);
+  transition: transform .54s cubic-bezier(.23,.72,.29,1.06);
+}
+.family.opening-pantry .cupboard-door.right {
+  transform: perspective(410cqw) rotateY(103deg);
+  transition-delay: .065s;
+}
+.tall .family.opening-pantry .cupboard-door.right { transform: perspective(410cqw) rotateY(116deg); }
+.family.opening-pantry .lodge-cupboard::before { opacity: .77; transition-delay: .12s; }
+.family.opening-pantry .cupboard-tray:not(:empty) {
+  transform: translateY(19%) scale(1);
+  opacity: 1;
+  transition: transform .34s .33s cubic-bezier(.22,.85,.37,1.23), opacity .14s .33s;
+}
+.family.opening-pantry [data-place=pantry] .lodge-tag { opacity: 0; }
+.still .lodge-cupboard::before, .still .cupboard-tray, .still .cupboard-door { transition: none; }
+
 /* 画稿里的冰箱门沿右侧铰链打开，内胆的四层由当前库存填充。 */
 .icebox {
   position: absolute;

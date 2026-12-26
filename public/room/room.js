@@ -1,6 +1,6 @@
 import { startScene } from "./scene.js";
 import { dayPart, newOrder, orderMessage, reminderFor } from "./life.js";
-import { addRecipePal, createCompanion, createIcebox } from "./companion.js";
+import { addRecipePal, createCompanion, createStorage } from "./companion.js";
 
 // [中心 X, 标签 Y, 可点宽度, 点击区顶部] 均相对场景，和画稿一一对应。
 const furniture = {
@@ -82,7 +82,7 @@ export async function createCabin(navigate, { useHistory = true, pickDish } = {}
   const spot = (id) => root.querySelector(`[data-place="${id}"]`);
   const portrait = matchMedia("(max-aspect-ratio: 9/10)");
   const pal = createCompanion(document.querySelector(".cabin-inner"));
-  const icebox = createIcebox(stage);
+  const storage = createStorage(stage);
   const animation = startScene(stage);
   const dish = stage.querySelector(".lodge-dish");
   const photo = dish.querySelector("img");
@@ -108,7 +108,7 @@ export async function createCabin(navigate, { useHistory = true, pickDish } = {}
     light.title = light.ariaLabel = "阿咩豹的小木屋 · " + next;
     light.innerHTML = icon(period.light ? "sun" : "moon") +
       (mode === "auto" ? "阿咩豹的小木屋" : mode === "day" ? "午间小木屋" : "深夜小木屋");
-    icebox.fill(kitchen.stock, reminder);
+    storage.fill(kitchen.stock, reminder);
     animation.life(period, reminder, family);
     pal.render(kitchen);
   }
@@ -185,7 +185,7 @@ export async function createCabin(navigate, { useHistory = true, pickDish } = {}
   function cancelOpening() {
     clearTimeout(opening?.timer);
     opening = null;
-    stage.classList.remove("opening");
+    stage.classList.remove("opening", "opening-pantry");
     animation.reveal(null);
     if (!served) return;
     served = null;
@@ -247,10 +247,11 @@ export async function createCabin(navigate, { useHistory = true, pickDish } = {}
       return;
     }
     if (!family && (target === "fridge" || target === "pantry")) return;
-    const delay = { fridge: 1050, catalog: 610, wishlist: 520 }[target];
+    const delay = { fridge: 1050, pantry: 1150, catalog: 610, wishlist: 520 }[target];
     if (delay && !paused && !skipReveal && !repeat &&
         !(target === "fridge" && stage.classList.contains("checking"))) {
       if (target === "fridge") stage.classList.add("opening");
+      else if (target === "pantry") stage.classList.add("opening-pantry");
       else animation.reveal(target);
       opening = { target, timer: setTimeout(() => go(target, true), delay) };
       return;
