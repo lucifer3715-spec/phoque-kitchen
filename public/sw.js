@@ -1,4 +1,4 @@
-const SHELL_CACHE = "ameibao-shell-v22";
+const SHELL_CACHE = "ameibao-shell-v24";
 const IMAGE_CACHE = "ameibao-images-v2";
 const MAX_CACHED_IMAGES = 160;
 const pendingShares = new Map();
@@ -22,6 +22,9 @@ const SHELL_ASSETS = [
   "/js/app.js",
   "/room/room.js",
   "/room/scene.js",
+  "/room/hearth.js",
+  "/room/props.js",
+  "/room/cookbook.js",
   "/room/companion.js",
   "/room/life.js",
   "/room/room.css",

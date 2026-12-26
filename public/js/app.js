@@ -10,7 +10,7 @@ import {
   saveOfflineSnapshot
 } from "./api.js";
 import { getAmeibaoSvg, nextAmeibaoQuote, renderAmeibao } from "./ameibao.js";
-import { buildStockGuide, compareStockMatches, recipeCover, shoppingProgress, stockHint } from "./menu.js";
+import { buildStockGuide, compareStockMatches, pickRecipe, recipeCover, shoppingProgress, stockHint } from "./menu.js";
 import { COVER_LABELS, isCoverId } from "./covers.js";
 import { FOOD_ICON_GROUPS, foodIcon, foodIconKey, foodIconGroup, foodIconLabel, isFoodIconId } from "./food-icons.js";
 import { bindFridgeScanner } from "./fridge-scan.js";
@@ -206,7 +206,7 @@ const cookingTimers = createCookingTimerManager({
     if (rid) openRecipeDetail(rid);
   },
   onTimerComplete: (t) => {
-    showToast(`⏰「${t.recipeTitle || "倒计时"}」的 ${t.label} 到点啦！`);
+    showToast(`⏰「${t.recipeTitle || "倒计时"}」的 ${t.label} 到点啦！`, { timer: true });
   }
 });
 
@@ -274,11 +274,12 @@ function escapeHtml(str) {
     .replace(/'/g, "&#39;");
 }
 
-function showToast(message) {
+function showToast(message, { timer = false } = {}) {
   const stack = document.getElementById("toast-stack");
   if (!stack) return;
   const el = document.createElement("div");
-  el.className = "toast-item";
+  el.className = timer ? "toast-item" : "toast-item status-toast";
+  if (!timer) stack.querySelector(".status-toast")?.remove();
   el.textContent = message;
   stack.appendChild(el);
   setTimeout(() => {
@@ -367,6 +368,8 @@ function openModal(id, { skipHistory = false } = {}) {
   const modal = document.getElementById(id);
   if (modal) {
     const wasHidden = modal.classList.contains("hidden");
+    // Don't carry the previous screen's feedback over the new controls. Timers stay visible.
+    if (wasHidden) document.querySelector("#toast-stack .status-toast")?.remove();
     modal.classList.remove("hidden");
     syncBodyModalLock();
     if (!android && wasHidden && !skipHistory && !handlingPopState) {
@@ -388,6 +391,7 @@ function closeModal(id) {
   if (modal) {
     modal.classList.add("hidden");
     fridgeScanner?.close(id);
+    if (id === "import-backup-modal") state.pendingBackupImport = null;
     if (id === "recipe-detail-modal") {
       state.currentDetailId = null;
       wakeLockCtrl.release();
@@ -409,6 +413,7 @@ function closeModal(id) {
 }
 
 function attemptCloseModal(id) {
+  if (id === "import-backup-modal" && document.getElementById("confirm-import-backup-btn").disabled) return false;
   if ((id === "fridge-scan-modal" || id === "vision-modal") && !fridgeScanner.canClose(id)) return false;
   if (id === "recipe-editor-modal" && state.editor.dirty) {
     if (!window.confirm("菜谱还有未保存的改动，确定要放弃修改吗？")) {
@@ -507,10 +512,9 @@ async function receiveAndroidShares() {
     sharedOrder = { files, needsConfirmation: true };
     if (!state.authenticated) {
       document.getElementById("lock-share").classList.remove("hidden");
-    } else if (document.body.classList.contains("modal-open")) {
-      showToast("已收到分享图片，关闭当前窗口后继续入库");
     } else {
       openPendingShare();
+      if (sharedOrder) showToast("已收到分享图片，完成当前操作后继续入库");
     }
   } catch {
     showToast("未能接收图片，请重新分享最多 5 张图片，每张不超过 30 MB");
@@ -560,17 +564,23 @@ function renderAppShell() {
 }
 
 function openPendingShare() {
-  if (!state.authenticated || document.body.classList.contains("modal-open")) return;
-  if (sharedOrder) {
-    const order = sharedOrder;
-    sharedOrder = null;
-    if (state.role === "family") {
-      cabinPreview?.leave();
-      switchMobileTab("fridge");
-      fridgeScanner.openSharedOrder(order);
-    } else {
-      showToast("访客不能入库，请用家庭密码登录后重新分享");
-    }
+  if (!sharedOrder || !state.authenticated) return;
+  // Settings is a navigation sheet. Never discard an editor, a backup or a password dialog.
+  if (document.querySelector("dialog[open], .modal-backdrop:not(.hidden):not(#settings-modal)")) return;
+  const settings = document.getElementById("settings-modal");
+  const inSettings = !settings.classList.contains("hidden");
+  if (inSettings && (settings.querySelector("#import-backup-btn:disabled") ||
+      [...settings.querySelectorAll("input[type=text]")].some(input => input.value !== input.defaultValue))) return;
+
+  const order = sharedOrder;
+  sharedOrder = null;
+  if (state.role === "family") {
+    if (inSettings) closeModal("settings-modal");
+    cabinPreview?.leave();
+    switchMobileTab("fridge");
+    fridgeScanner.openSharedOrder(order);
+  } else {
+    showToast("访客不能入库，请用家庭密码登录后重新分享");
   }
 }
 
@@ -4145,7 +4155,20 @@ async function maybeSilentRefresh() {
 }
 
 // 木屋沿用现有的权限、筛选和页面切换，不另存库存。
-function openCabinDestination(target) {
+function pickCabinDish(previousId) {
+  if (!state.authenticated) return;
+  const recipe = pickRecipe(getFilteredRecipes(), previousId);
+  if (!recipe) return { message: state.index.recipes.length
+    ? "这次没挑到菜，去菜谱里换个筛选吧。"
+    : "锅还空着，先往菜谱里添道菜吧！" };
+  const fallback = `/icons/cabin/dish-${recipeCover(recipe)}.webp`;
+  return {
+    id: recipe.id, title: recipe.title, fallback,
+    image: recipe.imagePath ? buildImageUrl(recipe.imagePath) : fallback
+  };
+}
+
+function openCabinDestination(target, recipeId) {
   if (!state.authenticated) return;
   if (target === "pantry" || target === "fridge") {
     if (state.role !== "family") return;
@@ -4159,7 +4182,11 @@ function openCabinDestination(target) {
     switchMobileTab("fridge");
   } else if (target === "stove") {
     switchMobileTab("catalog");
-    document.getElementById("random-pick-btn").click();
+    if (recipeId && state.index.recipes.some(item => item.id === recipeId)) {
+      openRecipeDetail(recipeId);
+    } else {
+      showToast("这道菜已经不在菜谱里了，再挑一道吧。");
+    }
   } else {
     switchMobileTab(target);
     if (target === "wishlist" && window.matchMedia("(min-width: 1020px)").matches) {
@@ -4176,7 +4203,7 @@ async function initApp() {
   if (android || new URLSearchParams(location.search).get("room") !== "0") {
     try {
       const { createCabin } = await import("../room/room.js");
-      cabinPreview = await createCabin(openCabinDestination, { useHistory: !android });
+      cabinPreview = await createCabin(openCabinDestination, { useHistory: !android, pickDish: pickCabinDish });
     } catch (error) {
       console.warn("小木屋加载失败，使用原来的菜单", error);
     }
@@ -4332,6 +4359,7 @@ function enableHorizontalDragScroll(el) {
 function bindEvents() {
   if (android) {
     window.androidBack = androidBack;
+    document.addEventListener("close", openPendingShare, true);
     const settings = document.getElementById("settings-btn");
     settings.title = "标签管理与本机设置";
     settings.setAttribute("aria-label", settings.title);
@@ -4446,14 +4474,12 @@ function bindEvents() {
   });
 
   document.getElementById("random-pick-btn").addEventListener("click", () => {
-    const list = getFilteredRecipes();
-    if (list.length === 0) {
+    const pick = pickRecipe(getFilteredRecipes());
+    if (!pick) {
       showToast("当前筛选下没有菜可以抽哦，先重置筛选看看～");
       return;
     }
-    const pick = list[Math.floor(Math.random() * list.length)];
     setSpeechBubble(`阿咩豹今天推荐吃「${pick.title}」！`);
-    showToast(`🎲 阿咩豹抽中了：${pick.title}`);
     openRecipeDetail(pick.id);
   });
   document.getElementById("more-recipes-btn").addEventListener("click", () => renderRecipeGrid(true));
@@ -6072,6 +6098,7 @@ function bindEvents() {
       }
       await commitTagManagerChanges(renameMap);
       renderSettingsModal();
+      openPendingShare();
       return;
     }
     const delBtn = e.target.closest("[data-delete-tag-row]");
@@ -6103,6 +6130,7 @@ function bindEvents() {
     nameInput.value = "";
     await commitTagManagerChanges({});
     renderSettingsModal();
+    openPendingShare();
   });
 
   document.getElementById("force-refresh-btn").addEventListener("click", async () => {
@@ -6160,6 +6188,11 @@ function bindEvents() {
     e.target.value = "";
     if (!file) return;
 
+    const button = document.getElementById("import-backup-btn");
+    if (button.disabled) return;
+    const label = button.textContent;
+    button.disabled = true;
+    button.textContent = "正在读取备份…";
     let parsed;
     try {
       const text = await file.text();
@@ -6167,8 +6200,13 @@ function bindEvents() {
     } catch {
       showToast("备份文件无法解析，请确认是有效的 JSON 文件");
       return;
+    } finally {
+      button.disabled = false;
+      button.textContent = label;
+      if (sharedOrder) queueMicrotask(openPendingShare);
     }
 
+    if (document.getElementById("settings-modal").classList.contains("hidden")) return;
     if (!parsed || !Array.isArray(parsed.recipes)) {
       showToast("备份文件格式不正确，缺少菜谱列表");
       return;
@@ -6190,13 +6228,15 @@ function bindEvents() {
       progressEl.textContent = "";
       progressEl.classList.add("hidden");
     }
-    openModal("import-backup-modal");
+    // Replace settings in the same back-navigation step, never stack two bottom sheets.
+    closeModal("settings-modal");
+    openModal("import-backup-modal", { skipHistory: true });
   });
 
   document.getElementById("import-backup-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const parsed = state.pendingBackupImport;
-    if (!parsed) return;
+    if (!parsed || document.getElementById("confirm-import-backup-btn").disabled) return;
     const strategyEl = document.querySelector('input[name="import-strategy"]:checked');
     const strategy = strategyEl?.value === "replace" ? "replace" : "merge";
 
@@ -6212,7 +6252,8 @@ function bindEvents() {
 
     const btn = document.getElementById("confirm-import-backup-btn");
     const progressEl = document.getElementById("import-backup-progress");
-    btn.disabled = true;
+    const controls = document.querySelectorAll("#import-backup-modal :is(input, button)");
+    controls.forEach(control => { control.disabled = true; });
     btn.textContent = "恢复中…";
     progressEl.classList.remove("hidden");
     progressEl.textContent = "正在准备导入数据…";
@@ -6232,13 +6273,11 @@ function bindEvents() {
       if (res.fridge) state.fridge = res.fridge;
       state.fridgeLedgerData = null;
       state.fridgeLedgerDirty = true;
-      state.pendingBackupImport = null;
       state.recipeCache.clear();
       persistLocalSnapshot();
       closeModal("import-backup-modal");
       renderAll();
       await ensureWishlistRecipesLoaded();
-      renderSettingsModal();
       showToast(
         `恢复成功！导入 ${res.importedRecipes || 0} 道菜谱、${res.importedImages || 0} 张照片`
       );
@@ -6246,7 +6285,7 @@ function bindEvents() {
       progressEl.textContent = `导入失败：${err.message}`;
       showToast(err.message);
     } finally {
-      btn.disabled = false;
+      controls.forEach(control => { control.disabled = false; });
       btn.textContent = "确认开始导入";
     }
   });

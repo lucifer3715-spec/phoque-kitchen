@@ -5,6 +5,13 @@ import {
 } from "./domain-shared.js";
 import { isCoverId } from "./covers.js";
 
+// 列表已经过权限、搜索和标签筛选。连点锅时有别的选择才跳过上道菜。
+export function pickRecipe(recipes, previousId) {
+  if (recipes.length < 2) return recipes[0];
+  const choices = previousId ? recipes.filter(item => item.id !== previousId) : recipes;
+  return choices[Math.floor(Math.random() * choices.length)];
+}
+
 export function buildStockGuide(recipes, stock, now = Date.now()) {
   const ingredients = new Map();
   const dishes = new Map();

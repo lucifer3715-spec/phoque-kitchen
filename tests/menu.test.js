@@ -1,10 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildStockGuide, compareStockMatches, recipeCover, shoppingProgress, stockHint } from "../public/js/menu.js";
+import { buildStockGuide, compareStockMatches, pickRecipe, recipeCover, shoppingProgress, stockHint } from "../public/js/menu.js";
 import { COVER_LABELS, isCoverId } from "../public/js/covers.js";
 import {
   FOOD_ICON_GROUPS, FOOD_SHEETS, foodIcon, foodIconGroup, foodIconKey, foodIconLabel
 } from "../public/js/food-icons.js";
+
+test("小屋换菜按菜谱 ID 排除上一次的结果，保留单道菜和空筛选的行为", () => {
+  const one = { id: "r1", title: "蛋炒饭", imagePath: "first.jpg" };
+  const two = { id: "r2", title: "蛋炒饭", coverId: "friedrice" };
+  const menu = Object.freeze([one, two]);
+  assert.equal(pickRecipe([]), undefined);
+  assert.equal(pickRecipe([one], one.id), one);
+  assert.equal(pickRecipe(menu, one.id), two);
+  assert.equal(pickRecipe(menu, two.id), one);
+  assert.ok(menu.includes(pickRecipe(menu, "removed")));
+});
 
 test("食材图集里每个名字能找到不同的图块，优先手选和具体名称", () => {
   const results = new Set();

@@ -10,7 +10,9 @@ const furniture = {
   stove: { label: "今天吃啥", wide: [73.5, 52, 16, 30], tall: [85, 57, 25, 45] },
   wishlist: { label: "想吃清单", wide: [88, 86, 22, 60], tall: [81, 86, 34, 69] },
   window: { label: "看雪", wide: [50, 37, 21, 10], tall: [50, 26, 34, 12], action: true },
-  hearth: { label: "烤火", wide: [12, 49, 18, 27], tall: [49, 45, 32, 32], action: true }
+  hearth: { label: "烤火", wide: [12, 49, 18, 27], tall: [49, 45, 32, 32], action: true },
+  wood: { label: "取柴添火", wide: [5, 60, 9, 47], tall: [30.5, 49, 14, 40], action: true },
+  logs: { label: "给壁炉添柴", wide: [15, 59, 11, 51], tall: [49.5, 50, 21, 45], action: true }
 };
 
 const paths = {
@@ -38,7 +40,7 @@ function loadStyles() {
   });
 }
 
-export async function createCabin(navigate, { useHistory = true } = {}) {
+export async function createCabin(navigate, { useHistory = true, pickDish } = {}) {
   await loadStyles();
   const root = document.createElement("section");
   root.id = "little-lodge";
@@ -53,6 +55,10 @@ export async function createCabin(navigate, { useHistory = true } = {}) {
         </button>`
       ).join("")}
       <button type="button" class="lodge-seal" aria-label="和阿咩豹打招呼"></button>
+      <button type="button" class="lodge-dish" hidden>
+        <img alt="" draggable="false" />
+        <span></span>
+      </button>
       <div class="lodge-talk" role="status" hidden></div>
     </div>
     <div class="lodge-hud">
@@ -78,6 +84,10 @@ export async function createCabin(navigate, { useHistory = true } = {}) {
   const pal = createCompanion(document.querySelector(".cabin-inner"));
   const icebox = createIcebox(stage);
   const animation = startScene(stage);
+  const dish = stage.querySelector(".lodge-dish");
+  const photo = dish.querySelector("img");
+  spot("stove").setAttribute("aria-expanded", "false");
+  let served = null;
   let unlocked = false;
   let family = false;
   let previousOrders = null;
@@ -173,9 +183,44 @@ export async function createCabin(navigate, { useHistory = true } = {}) {
   }
 
   function cancelOpening() {
-    clearTimeout(opening);
+    clearTimeout(opening?.timer);
     opening = null;
     stage.classList.remove("opening");
+    animation.reveal(null);
+    if (!served) return;
+    served = null;
+    dish.hidden = true;
+    dish.removeAttribute("aria-label");
+    dish.querySelector("span").textContent = "";
+    photo.onerror = null;
+    photo.removeAttribute("src");
+    stage.classList.remove("serving");
+    spot("stove").setAttribute("aria-expanded", "false");
+  }
+
+  function serve(previousId) {
+    const choice = pickDish(previousId);
+    if (!choice?.id) {
+      if (choice?.message) animation.say(choice.message);
+      return;
+    }
+    served = choice;
+    photo.onerror = () => {
+      photo.onerror = null;
+      photo.src = choice.fallback;
+    };
+    photo.src = choice.image;
+    dish.querySelector("span").textContent = choice.title;
+    dish.setAttribute("aria-label", "查看菜谱，" + choice.title);
+    spot("stove").setAttribute("aria-expanded", "true");
+    stage.classList.add("serving");
+    animation.reveal("stove");
+    // 连点锅可以换一道。重新开始出锅动作，不把上次的菜带到详情里。
+    dish.hidden = false;
+    for (const effect of dish.getAnimations()) {
+      effect.currentTime = 0;
+    }
+    dish.focus({ preventScroll: true });
   }
 
   function showHome(show) {
@@ -191,30 +236,39 @@ export async function createCabin(navigate, { useHistory = true } = {}) {
     animation.display(show);
   }
 
-  function go(target, skipReveal = false) {
+  function go(target, skipReveal = false, recipeId) {
     if (!unlocked) return;
-    const wasOpening = !!opening;
+    const previousId = served?.id;
+    const repeat = opening && target === opening.target;
     cancelOpening();
-    if (target === "window" || target === "hearth" || target === "seal") {
+    if (target === "stove" && !recipeId) return serve(previousId);
+    if (target === "seal" || furniture[target]?.action) {
       animation.interact(target);
       return;
     }
     if (!family && (target === "fridge" || target === "pantry")) return;
-    if (!family && target === "wishlist") target = "sourcing";
-    if (target === "fridge" && !paused && !skipReveal && !wasOpening && !stage.classList.contains("checking")) {
-      stage.classList.add("opening");
-      opening = setTimeout(() => go("fridge", true), 1050);
+    const delay = { fridge: 1050, catalog: 610, wishlist: 520 }[target];
+    if (delay && !paused && !skipReveal && !repeat &&
+        !(target === "fridge" && stage.classList.contains("checking"))) {
+      if (target === "fridge") stage.classList.add("opening");
+      else animation.reveal(target);
+      opening = { target, timer: setTimeout(() => go(target, true), delay) };
       return;
     }
+    if (!family && target === "wishlist") target = "sourcing";
     showHome(false);
-    if (useHistory) history.pushState({ cabinPanel: target }, "", location.href);
-    navigate(target);
+    if (useHistory) history.pushState({ cabinPanel: target === "stove" ? "catalog" : target }, "", location.href);
+    navigate(target, recipeId);
     if (!document.body.classList.contains("modal-open")) back.focus({ preventScroll: true });
   }
 
   root.addEventListener("click", (event) => {
     const btn = event.target.closest("button");
-    if (!btn) return;
+    if (!btn) return cancelOpening();
+    if (btn === dish) {
+      if (served) go("stove", true, served.id);
+      return;
+    }
     if (btn.dataset.place) return go(btn.dataset.place);
     if (btn.classList.contains("lodge-seal")) return go("seal");
     cancelOpening();
@@ -231,13 +285,15 @@ export async function createCabin(navigate, { useHistory = true } = {}) {
     syncTools();
   });
   root.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") cancelOpening();
+    if (event.key === "Escape" && (served || opening)) goBack();
   });
 
   function goBack() {
     if (!unlocked) return false;
-    if (opening) {
+    if (opening || served) {
+      const target = served ? "stove" : opening.target;
       cancelOpening();
+      spot(target).focus({ preventScroll: true });
       return true;
     }
     if (!root.hidden) return false;
