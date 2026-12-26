@@ -4173,7 +4173,7 @@ async function initApp() {
     sharedOrder = await takeSharedOrder();
     registerServiceWorker();
   }
-  if (android || new URLSearchParams(location.search).get("room") === "1") {
+  if (android || new URLSearchParams(location.search).get("room") !== "0") {
     try {
       const { createCabin } = await import("../room/room.js");
       cabinPreview = await createCabin(openCabinDestination, { useHistory: !android });

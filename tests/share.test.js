@@ -35,6 +35,10 @@ test("离线安装能读到木屋日夜场景、全部食材图集和菜谱封�
   runInNewContext(workerScript, { self, caches });
   install({ waitUntil(promise) { ready = promise; } });
   await ready;
+  assert.equal(manifest.start_url, "/");
+  for (const file of await readdir(new URL("room/", root))) {
+    if (/\.(js|css|webp)$/.test(file)) assert.ok(assets.has("/room/" + file), file);
+  }
   for (const file of await readdir(new URL("icons/cabin/", root))) {
     if (file.endsWith(".webp")) assert.ok(assets.has("/icons/cabin/" + file), file);
   }

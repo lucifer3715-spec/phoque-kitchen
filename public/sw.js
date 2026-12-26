@@ -1,4 +1,4 @@
-const SHELL_CACHE = "ameibao-shell-v21";
+const SHELL_CACHE = "ameibao-shell-v22";
 const IMAGE_CACHE = "ameibao-images-v2";
 const MAX_CACHED_IMAGES = 160;
 const pendingShares = new Map();
@@ -20,6 +20,18 @@ const SHELL_ASSETS = [
   "/js/parser.js",
   "/js/cooking-assistant.js",
   "/js/app.js",
+  "/room/room.js",
+  "/room/scene.js",
+  "/room/companion.js",
+  "/room/life.js",
+  "/room/room.css",
+  "/room/lodge.webp",
+  "/room/lodge-tall.webp",
+  "/room/morning-wide.webp",
+  "/room/morning-tall.webp",
+  "/room/ameibao.webp",
+  "/room/daily.webp",
+  "/room/icebox.webp",
   "/icons/cabin/basket.webp",
   "/icons/cabin/book.webp",
   "/icons/cabin/dish-bao.webp",

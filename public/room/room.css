@@ -1,4 +1,4 @@
-/* 安卓本地版和网页版 ?room=1 使用小屋，业务页面保留自己的工具栏。 */
+/* 安卓本地版和网页版默认进入小屋，业务页面保留自己的工具栏。 */
 .lodge-preview .cabin-scene,
 .lodge-preview .brand-name,
 .lodge-preview .brand-seal { display: none; }
