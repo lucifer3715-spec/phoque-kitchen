@@ -57,6 +57,43 @@ const wideArt = { glass:[39.6,9.3,20.8,29], fire:[12.4,44], pot:[73.4,33], star:
 const tallArt = { glass:[32.7,11.4,34.2,15.9], fire:[49.4,42], pot:[85,46], star:[50,11] };
 const unit = 192;
 const tau = 2 * Math.PI;
+const pickupStart = 100;
+const pickupDuration = 430;
+
+// 图集单格 160 × 160。只裁掉被原画中前鳍挡住的树皮，木柴本身不画肢体。
+// 每个轮廓从前鳍左缘绕过末端回到右缘，按摆臂帧复用。
+const forefin = {
+  forward: "M68 88 L72 111 Q82 130 101 129 C119 125 113 103 96 95Z",
+  down:    "M68 92 Q65 137 89 137 Q112 132 98 100 L92 93Z",
+  mid:     "M65 92 C65 108 57 134 71 136 Q100 135 96 107 L90 93Z",
+  back:    "M62 92 C52 107 42 135 62 134 Q89 132 89 106 L83 92Z",
+  swing:   "M63 91 Q44 104 43 119 Q45 135 73 122 Q89 114 84 101 L80 91Z",
+  bend:    "M77 115 Q74 150 102 155 Q132 158 107 125 L105 114Z",
+  lift:    "M65 97 Q63 139 88 143 Q108 143 100 111 L95 98Z",
+  toss:    "M110 89 Q104 119 121 122 Q144 119 124 91Z"
+};
+const walkFin = ["forward","forward","forward","down","mid","back","swing",
+  "swing","swing","back","back","mid","down","down"];
+const logMasks = new Map();
+
+function clipFirewood(ctx, name, index, x, y, scale, left) {
+  let key;
+  if (name === "walk") key = walkFin[index];
+  if (name === "reach" && index >= 7) key = index <= 12 ? "bend" : index <= 14 ? "lift" : "back";
+  if (name === "fridge" && index <= 3) key = "toss";
+  if (!key) return;
+  if (!logMasks.has(key)) {
+    const mask = new Path2D(forefin[key]);
+    mask.rect(-160, -160, 480, 480);
+    logMasks.set(key, mask);
+  }
+  const saved = ctx.getTransform();
+  ctx.translate(x,y);
+  ctx.scale((left ? -1 : 1) * scale/160, scale/160);
+  ctx.translate(-80, -160);
+  ctx.clip(logMasks.get(key), "evenodd");
+  ctx.setTransform(saved);
+}
 
 function glow(ctx, x, y, radius, color, opacity) {
   const grad = ctx.createRadialGradient(x, y, 0, x, y, radius);
@@ -226,40 +263,44 @@ export function startScene(stage) {
     }
   }
 
-  function carryLog(x, y, scale, left) {
+  function carryLog(x, y, scale, left, name, index) {
     const art = hearth[screen];
     const fromPile = current === "wood" || current === "logs";
     const carrying = journey?.target === "feed";
     if (!carrying && (journey || (!fromPile && current !== "feed"))) return;
     if (paused || (!carrying && !fromPile && elapsed >= 610)) return;
     const facing = left ? -1 : 1;
-    const handX = x + facing * .22 * scale;
-    const handY = y - .295 * scale;
-    let dx = handX, dy = handY, size = .48 * scale, angle = facing * .15;
-    let grip = facing;
+    const handX = x + facing * .155 * scale;
+    const handY = y - .285 * scale;
+    let dx = handX, dy = handY, size = .525 * scale, angle = facing * .07;
     if (carrying) {
       const turning = Math.min(1, (journey.duration - elapsed) / 150);
       dx = x + (handX - x) * turning;
     } else if (fromPile) {
-      if (elapsed < 100) return;
+      if (elapsed < pickupStart) return;
       const [px, py] = art[current];
       // 弯腰时接到木柴，起身时随前鳍抬高。弧线从身体旁绕过，避免挡脸。
-      const p = Math.min(1, (elapsed - 100) / 430);
+      const p = Math.min(1, (elapsed - pickupStart) / pickupDuration);
       const bend = Math.max(0, 1 - ((elapsed - 550) / 365) ** 2);
-      dx = handX + (px * w / art.width - handX) * (1 - p) + Math.sin(Math.PI * p) * .37 * scale;
-      dy = handY + (py * h / art.height - handY) * (1 - p) + bend * p * .17 * scale;
+      const side = x + .7 * scale;
+      const startX = px * w / art.width, startY = py * h / art.height;
+      dx = p < .5 ? startX + (side - startX) * Math.sin(Math.PI * p)
+        : handX + (side - handX) * (1 + Math.cos(Math.PI * (2*p-1))) / 2;
+      dy = startY + (handY - startY) * Math.sin(Math.PI * p / 2) + bend * p * .17 * scale;
       size *= .5 + p * .5;
-      if (p < .82) grip = 0;
     } else {
       const p = Math.max(0, (elapsed - 135) / 475);
       if (elapsed < 135) dx = x + (handX - x) * (elapsed / 135);
-      if (p > .03) grip = 0;
-      dx += (art.x * w / art.width - handX) * p;
-      dy += ((art.y - 10) * h / art.height - handY) * p - Math.sin(p * Math.PI) * scale * .22;
+      // 先向炉口伸出，再抛高，木柴从鼻尖外侧经过。
+      dx += (art.x * w / art.width - handX) * p - Math.sin(p * Math.PI) * scale * .36;
+      dy += ((art.y - 10) * h / art.height - handY) * p ** 1.5;
       size += (53 * w / art.width - size) * p;
       angle -= Math.sin(p * Math.PI) * .45;
     }
-    drawLog(ctx, dx, dy, size, angle, false, grip);
+    ctx.save();
+    clipFirewood(ctx, name, index, x, y, scale, left);
+    drawLog(ctx, dx, dy, size, angle);
+    ctx.restore();
   }
 
   function paint() {
@@ -294,7 +335,11 @@ export function startScene(stage) {
     glow(ctx,0,0,1.26,"#30100b",.69-bounce*.14);
     ctx.restore();
     ctx.save();
-    ctx.translate(Math.round(x), Math.round(y-scale*.038*bounce));
+    const originX = Math.round(x), originY = Math.round(y-scale*.038*bounce);
+    // 刚从柴堆取出时木柴位于角色身后，绕到身侧后才切到前景。
+    const behind = name === "reach" && elapsed < pickupStart + pickupDuration / 2;
+    if (behind && !greeting) carryLog(originX, originY, scale, left, null, index);
+    ctx.translate(originX, originY);
     if (left) ctx.scale(-1,1);
     if (image.naturalWidth) {
       const side = image.naturalHeight;
@@ -305,7 +350,7 @@ export function startScene(stage) {
       if (fallback.naturalWidth) ctx.drawImage(fallback, greeting ? 3*unit : 0, row%8*unit, unit, unit, -scale/2,-scale,scale,scale);
     }
     ctx.restore();
-    if (!greeting) carryLog(x, y - scale*.038*bounce, scale, left);
+    if (!behind && !greeting) carryLog(originX, originY, scale, left, image.naturalWidth ? name : null, index);
     const size=Math.round(scale*.78);
     Object.assign(hit.style,{left:x+"px",top:y+"px",width:size+"px",height:Math.round(.85*scale)+"px"});
     // 小海豹到家具前时，把提示牌往上移，露出脸和动作。

@@ -101,7 +101,7 @@ export function createFire() {
   };
 }
 
-export function drawLog(ctx, x, y, length, tilt, charred = false, grip = 0) {
+export function drawLog(ctx, x, y, length, tilt, charred = false) {
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(tilt);
@@ -121,18 +121,6 @@ export function drawLog(ctx, x, y, length, tilt, charred = false, grip = 0) {
       ctx.fillStyle = color;
       ctx.fill();
     }
-  }
-  if (grip) {
-    // 前鳍从木柴下方抱住树皮，抛出时松手。
-    ctx.scale(grip, 1);
-    const flipper = new Path2D("M-33 8 Q-21 18 -10 1 Q-1 -8 3 -1 Q6 10 -7 18 Q-22 27 -33 17");
-    ctx.lineWidth = 3.3;
-    ctx.strokeStyle = "#422536";
-    ctx.fillStyle = "#fff1df";
-    ctx.fill(flipper);
-    ctx.stroke(flipper);
-    ctx.fillStyle = "#ffcfba";
-    ctx.fillRect(-19, 15, 7, 2);
   }
   ctx.restore();
 }
