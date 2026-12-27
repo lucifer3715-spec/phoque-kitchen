@@ -176,6 +176,7 @@ export async function createCabin(navigate, { useHistory = true, pickDish } = {}
     setTool("motion", paused ? "play" : "pause", paused ? "继续动画" : "暂停动画", paused);
     root.classList.toggle("no-tags", !labels);
     root.classList.toggle("still", paused);
+    document.body.classList.toggle("bao-paused", paused);
     pal.pause(paused);
     animation.pause(paused);
   }

@@ -1,4 +1,4 @@
-const SHELL_CACHE = "ameibao-shell-v26";
+const SHELL_CACHE = "ameibao-shell-v27";
 const IMAGE_CACHE = "ameibao-images-v2";
 const MAX_CACHED_IMAGES = 160;
 const pendingShares = new Map();
@@ -34,6 +34,24 @@ const SHELL_ASSETS = [
   "/room/morning-tall.webp",
   "/room/ameibao.webp",
   "/room/daily.webp",
+  "/room/bao-idle.webp",
+  "/room/bao-wave.webp",
+  "/room/bao-walk.webp",
+  "/room/bao-slide.webp",
+  "/room/bao-leap.webp",
+  "/room/bao-book.webp",
+  "/room/bao-stove.webp",
+  "/room/bao-window.webp",
+  "/room/bao-fridge.webp",
+  "/room/bao-reach.webp",
+  "/room/bao-hearth.webp",
+  "/room/bao-basket.webp",
+  "/room/bao-reminder.webp",
+  "/room/bao-yawn.webp",
+  "/room/bao-nap.webp",
+  "/room/bao-peek.webp",
+  "/room/bao-roll.webp",
+  "/room/bao-smile.webp",
   "/room/icebox.webp",
   "/room/cupboard-door.svg",
   "/icons/cabin/basket.webp",

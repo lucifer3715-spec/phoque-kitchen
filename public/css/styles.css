@@ -3219,86 +3219,55 @@ input::placeholder, textarea::placeholder {
   text-align: center;
 }
 
-/* 阿咩豹 SVG 动画 */
-.ameibao-mood-peek {
-  animation: ameibao-bob 3.6s ease-in-out infinite;
+/* 用整格步进避免相邻两帧混在一起，播放结束保留最后一格。 */
+.bao-strip {
+  display: block;
+  aspect-ratio: 1;
+  margin-inline: auto;
+  background: 0 0 / calc(var(--cells) * 100%) 100% no-repeat;
+  animation: bao-frames var(--duration) steps(var(--cells), jump-none) infinite;
 }
-
-.ameibao-eyes {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: ameibao-blink 4.5s infinite;
+@keyframes bao-frames {
+  to { background-position-x: 100%; }
 }
-
-.ameibao-bubble {
-  animation: ameibao-float 3.2s ease-in-out infinite;
+.celebration-ameibao {
+  width: 150px;
+  margin: 0 auto;
+  position: relative;
 }
-.ameibao-bubble.b2 {
-  animation-delay: 0.9s;
+.celebration-ameibao .bao-strip {
+  animation-iteration-count: 1;
+  animation-fill-mode: forwards;
 }
-.ameibao-bubble.b3 {
-  animation-delay: 1.7s;
+.celebration-ameibao::before,
+.celebration-ameibao::after {
+  content: "♥";
+  position: absolute;
+  top: 14%;
+  left: 1%;
+  color: #e96450;
+  font-size: 23px;
+  animation: bao-heart 1.35s .12s ease-out both;
 }
-
-.ameibao-roll-body {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: ameibao-belly-roll 1.2s ease-in-out infinite;
+.celebration-ameibao::after {
+  left: auto;
+  right: 1%;
+  font-size: 16px;
+  animation-delay: .54s;
 }
-
-.ameibao-flipper-l {
-  transform-box: fill-box;
-  transform-origin: right center;
-  animation: flap-left 0.45s ease-in-out infinite alternate;
+@keyframes bao-heart {
+  0% { transform: translateY(18px) scale(.2); opacity: 0; }
+  35% { transform: translateY(0) scale(1); opacity: 1; }
+  100% { transform: translateY(-20px) scale(.85); opacity: 0; }
 }
-
-.ameibao-flipper-r {
-  transform-box: fill-box;
-  transform-origin: left center;
-  animation: flap-right 0.45s ease-in-out infinite alternate;
+.bao-paused .bao-strip, .still .bao-strip,
+.bao-paused .celebration-ameibao::before, .bao-paused .celebration-ameibao::after {
+  animation: none;
 }
-
-.ameibao-heart {
-  animation: heart-pop 1.3s ease-in-out infinite;
-}
-.ameibao-heart.h2 {
-  animation-delay: 0.4s;
-}
-
-@keyframes ameibao-bob {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-4px); }
-}
-
-@keyframes ameibao-blink {
-  0%, 92%, 100% { transform: scaleY(1); }
-  96% { transform: scaleY(0.1); }
-}
-
-@keyframes ameibao-float {
-  0%, 100% { transform: translateY(0); opacity: 0.7; }
-  50% { transform: translateY(-7px); opacity: 1; }
-}
-
-@keyframes ameibao-belly-roll {
-  0% { transform: rotate(-10deg) translateY(2px); }
-  50% { transform: rotate(10deg) translateY(-6px); }
-  100% { transform: rotate(-10deg) translateY(2px); }
-}
-
-@keyframes flap-left {
-  from { transform: rotate(-22deg); }
-  to { transform: rotate(-42deg); }
-}
-
-@keyframes flap-right {
-  from { transform: rotate(20deg); }
-  to { transform: rotate(40deg); }
-}
-
-@keyframes heart-pop {
-  0%, 100% { transform: translateY(0) scale(0.95); opacity: 0.85; }
-  50% { transform: translateY(-8px) scale(1.12); opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  body:not(.lodge-preview) .bao-strip,
+  body:not(.lodge-preview) .celebration-ameibao::before,
+  body:not(.lodge-preview) .celebration-ameibao::after { animation: none; }
 }
 
 @keyframes pop-in {

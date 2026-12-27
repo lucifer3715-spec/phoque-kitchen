@@ -1,5 +1,7 @@
 # 走进阿咩豹的小木屋
 
+[v2.6.0 动作预览（24 秒，无声）](./lodge-motion.mp4) · 18 组动作共 392 帧。结尾演示打招呼、取柴和添火。
+
 [v2.5.2 的「去购物」和爱心入口](./lodge-shopping.png) · [添柴、翻书、轻摇菜篮和掀锅选菜（旧版 16 秒无声预览）](./lodge-interactions.mp4) · [成品菜插画与翻页细节](./lodge-cookbook.png)
 
 [小屋日常与页面互动（40 秒无声视频）](./lodge-life.mp4) · [冰箱开门](./lodge-fridge.png) · [抱着菠菜](./lodge-reminder.png) · [地毯上打盹](./lodge-nap.png) · [储物柜](./lodge-pantry.png) · [翻开菜谱](./lodge-recipe.png)
@@ -41,7 +43,12 @@
 
 ## 插画与生成提示词
 
-应用资源为[横屏木屋](../public/room/lodge.webp)、[竖屏木屋](../public/room/lodge-tall.webp)和[阿咩豹的 32 帧图集](../public/room/ameibao.webp)。图集为 4 列 8 行，单格 192 × 192 像素。两组动作依次排入前四行、后四行。
+v2.6.0 沿用原画，用 H3 生成动作后挑帧、去底、对齐地面，按动作导出透明 WebP 横排图集。每格 160 × 160 像素，每组 14 到 24 帧。游戏界面只读取图集，播放时无需连接生成设备。
+
+- [动作与帧数](../public/js/ameibao.js)供小屋、页面提示和庆祝浮层共用。[场景播放器](../public/room/scene.js)按照路程分配完整的步态周期，打哈欠后只循环呼吸，取柴与抛柴跟随前鳍位置。库存提醒的食材来自当前库存。
+- [横屏木屋](../public/room/lodge.webp)和[竖屏木屋](../public/room/lodge-tall.webp)共用这些动作。每个动作的文件名为 `public/room/bao-动作名.webp`。调整帧数后同步更新动作表，新增文件时还需更新 [离线缓存清单](../public/sw.js)。
+
+原有的[阿咩豹 32 帧图集](../public/room/ameibao.webp)保留作加载期间的静态画面。图集为 4 列 8 行，单格 192 × 192 像素。
 
 新增[横屏晨光](../public/room/morning-wide.webp)、[竖屏晨光](../public/room/morning-tall.webp)、[冰箱内侧](../public/room/icebox.webp)和[日常动作 16 帧](../public/room/daily.webp)。日常图集四行依次是肚皮移动、打盹、探头和抱食材。每帧 192 × 192 像素。
 

@@ -1,22 +1,58 @@
 import { dayPart, routine } from "./life.js";
 import { createFire, drawLog, hearth } from "./hearth.js";
 import { createProps } from "./props.js";
+import { motionURL, motions, frameAt } from "../js/ameibao.js";
 
-// 坐标为画面百分比，角色按脚下的点定位。每个动作使用四幅逐帧画稿。
+// 坐标为画面百分比。脚底对齐地面，row 指向原画图集的加载占位姿势。
 const actions = {
-  home:   { wide: [50, 74], tall: [47, 63], row: 0, frames: [0,0,1,0,2,0,0,3,0], beat: 330, hold: 4000 },
-  book:   { wide: [36, 79], tall: [43, 73], row: 2, frames: [0,0,1,2,0,0,3,0], beat: 390, hold: 4750 },
-  fridge: { wide: [25, 65], tall: [26, 54], row: 5, frames: [0,1,2,1,3,0], beat: 420, hold: 3550 },
-  stove:  { wide: [70, 69], tall: [62, 62], row: 3, frames: [0,1,2,3,2,1], beat: 265, hold: 5000 },
-  window: { wide: [50, 61], tall: [34, 51], row: 4, frames: [1,1,0,1,1,2,1,3], beat: 680, hold: 5900 },
-  hearth: { wide: [18, 65], tall: [46, 56], row: 6, frames: [0,1,2,2,3,0], beat: 520, hold: 5200 },
-  wood:   { wide: [9, 66], tall: [31, 57], row: 5, frames: [0,1,2,3], beat: 150, hold: 650 },
-  logs:   { wide: [14, 67], tall: [49, 58], row: 5, frames: [0,1,2,3], beat: 150, hold: 650 },
-  feed:   { wide: [21, 65], tall: [65, 56], row: 5, frames: [1,2,2,3,2,1,0,0], beat: 155, hold: 1250 },
-  basket: { wide: [75, 80], tall: [59, 73], row: 7, frames: [0,1,2,3,0], beat: 415, hold: 3600 },
-  nap: { wide: [49, 75], tall: [50, 64], row: 9, frames: [0,1,1,0,2,2,3,3,2,2,3,3,2,2,3,3], beat: 470, hold: 7400 },
-  reminder: { wide: [48, 73], tall: [48, 64], row: 11, frames: [3,3,0,1,0,0,2,0], beat: 440, hold: 4800 }
+  home:     { wide: [50, 74], tall: [47, 63], row: 0, hold: 4000, clip: "idle" },
+  book:     { wide: [36, 79], tall: [43, 73], row: 2, hold: 3750 },
+  fridge:   { wide: [25, 65], tall: [26, 54], row: 5, hold: 3550 },
+  stove:    { wide: [70, 69], tall: [62, 62], row: 3, hold: 5000, repeat: true },
+  window:   { wide: [50, 61], tall: [34, 51], row: 4, hold: 5600, repeat: true },
+  hearth:   { wide: [18, 65], tall: [46, 56], row: 6, hold: 4200 },
+  wood:     { wide: [9, 66],  tall: [31, 57], row: 1, hold: motions.reach.ms, clip: "reach" },
+  logs:     { wide: [14, 67], tall: [49, 58], row: 1, hold: motions.reach.ms, clip: "reach" },
+  feed:     { wide: [21, 65], tall: [65, 56], row: 5, hold: 1250, clip: "fridge" },
+  basket:   { wide: [75, 80], tall: [59, 73], row: 7, hold: 3600 },
+  nap:      { wide: [49, 75], tall: [50, 64], row: 9, hold: 7400, repeat: true },
+  reminder: { wide: [48, 73], tall: [48, 64], row: 11, hold: 4800, repeat: true }
 };
+
+// 只保留最近几组解码后的图像。出发时预取到达后的动作。
+function motionCache(paint) {
+  const images = new Map();
+  return function load(name) {
+    let image = images.get(name);
+    if (!image) {
+      image = new Image();
+      image.onload = paint;
+      image.src = motionURL(name);
+      if (images.size >= 6) images.delete(images.keys().next().value);
+    } else {
+      images.delete(name);
+    }
+    images.set(name, image);
+    return image;
+  };
+}
+
+export function pose(current, elapsed, journey, waveRemaining) {
+  if (waveRemaining > 0) return { name: "wave", phase: 1 - waveRemaining / motions.wave.ms };
+  if (journey) {
+    const name = journey.gait === "inch" ? "slide" : journey.gait;
+    return { name, phase: elapsed / journey.duration * journey.cycles % 1 };
+  }
+  if (current === "nap") {
+    if (elapsed < motions.yawn.ms) return { name: "yawn", phase: elapsed / motions.yawn.ms };
+    elapsed -= motions.yawn.ms;
+  }
+  const action = actions[current];
+  const name = action.clip || current;
+  const progress = elapsed / (current === "feed" ? action.hold : motions[name].ms);
+  return { name, phase: action.repeat ? progress % 1 : Math.min(progress, 1) };
+}
+
 const wideArt = { glass:[39.6,9.3,20.8,29], fire:[12.4,44], pot:[73.4,33], star:[50,8] };
 const tallArt = { glass:[32.7,11.4,34.2,15.9], fire:[49.4,42], pot:[85,46], star:[50,11] };
 const unit = 192;
@@ -83,6 +119,7 @@ export function startScene(stage) {
   const canvas = stage.querySelector("canvas");
   const ctx = canvas.getContext("2d");
   const drawFire = createFire();
+  const loadMotion = motionCache(paint);
   const props = createProps(paint);
   const hit = stage.querySelector(".lodge-seal");
   const talk = stage.querySelector(".lodge-talk");
@@ -121,6 +158,8 @@ export function startScene(stage) {
 
   // 使用地板上的中间路径，在前景的桌子和篮子之间活动。
   function visit(target, excited = false) {
+    loadMotion(actions[target].clip || target);
+    if (target === "nap") loadMotion("yawn");
     const end = actions[target][screen];
     const from = position;
     const distance = Math.hypot((from[0]-end[0])*w, (from[1]-end[1])*h) / 100;
@@ -130,7 +169,7 @@ export function startScene(stage) {
       const duration = Math.min(4450, Math.max(780, distance / Math.min(w*.15, h*.24)*960));
       // 每次从静止的趴姿起步，以完整的收腹、腾空、落地周期抵达。
       const gait = target === "feed" ? "walk" : excited ? "leap" : ["inch", "walk", "leap", "walk"][trips++ % 4];
-      const speed = excited ? 340 : gait === "inch" ? 690 : 535;
+      const speed = excited ? 535 : motions[gait === "inch" ? "slide" : gait].ms;
       const cycles = Math.max(1, Math.round(duration / (excited || target === "feed" ? 760 : speed)));
       journey = { from, end, duration: cycles * speed, target, gait, cycles };
     }
@@ -199,15 +238,16 @@ export function startScene(stage) {
     let dx = handX, dy = handY, size = .48 * scale, angle = facing * .15;
     let grip = facing;
     if (carrying) {
-      dy -= Math.abs(Math.sin(elapsed / 156 * Math.PI / 2)) * scale * .04;
       const turning = Math.min(1, (journey.duration - elapsed) / 150);
       dx = x + (handX - x) * turning;
     } else if (fromPile) {
       if (elapsed < 100) return;
       const [px, py] = art[current];
-      const p = Math.min(1, (elapsed - 100) / 480);
-      dx = handX + (px * w / art.width - handX) * (1 - p);
-      dy = handY + (py * h / art.height - handY) * (1 - p) - Math.sin(Math.PI * p) * .16 * scale;
+      // 弯腰时接到木柴，起身时随前鳍抬高。弧线从身体旁绕过，避免挡脸。
+      const p = Math.min(1, (elapsed - 100) / 430);
+      const bend = Math.max(0, 1 - ((elapsed - 550) / 365) ** 2);
+      dx = handX + (px * w / art.width - handX) * (1 - p) + Math.sin(Math.PI * p) * .37 * scale;
+      dy = handY + (py * h / art.height - handY) * (1 - p) + bend * p * .17 * scale;
       size *= .5 + p * .5;
       if (p < .82) grip = 0;
     } else {
@@ -233,26 +273,20 @@ export function startScene(stage) {
     props.paint(ctx, screen, clock / 1000, paused);
     ctx.restore();
     atmosphere(ctx,screen==="tall"?tallArt:wideArt,w,h,clock/1000,current==="window",period.light, Math.max(0, 1 - age/5));
-    if (!sprites.naturalWidth) return;
-    const action=actions[current];
-    const greeting=clock<waving;
-    const walking=!!journey && !greeting;
-    const belly=walking && journey.gait !== "walk";
-    const phase=belly ? (elapsed/journey.duration*journey.cycles)%1 : 0;
-    const row=greeting ? 0 : belly ? 8 : walking ? 1 : action.row;
-    const step=elapsed/156;
-    const beat=Math.floor(elapsed/action.beat);
-    const index=greeting ? 3 : belly ? (phase<.18?0:phase<.37?1:phase<.74?2:3)
-      : walking ? Math.floor(step)%4 : current==="nap" && beat>=4 ? 2+Math.floor(beat/2)%2
-      : action.frames[beat%action.frames.length];
+    const greeting = clock < waving;
+    const walking = !!journey && !greeting;
+    const { name, phase } = pose(current, elapsed, journey, waving - clock);
+    const image = loadMotion(name);
+    const index = frameAt(name, phase);
+    const belly = name === "slide" || name === "leap";
     const left=walking ? journey.from[0]>journey.end[0] : !greeting &&
       (current==="feed" || (current==="fridge" && screen==="tall"));
     const x=position[0]*w/100, y=position[1]*h/100;
     const tall=screen==="tall";
     const depth=1+(position[1]-(tall?63:74))*.006;
     const scale=depth*(tall?Math.min(w*.302,h*.17):Math.min(w*.155,h*.27));
-    const bounce=belly ? Math.max(0, 1-((phase-.52)/.255)**2)*(journey.gait==="leap"?3.6:.5)
-      : walking ? Math.abs(Math.sin(step*Math.PI/2)) : 0;
+    const bounce = belly ? Math.max(0, 1-((phase-.54)/.31)**2)*(name === "leap" ? 3.6 : .5)
+      : walking ? Math.sin(phase * Math.PI) ** 2 * .66 : 0;
     // 同尺寸逐帧，落地时收紧接触阴影。
     ctx.save();
     ctx.translate(x,y);
@@ -262,11 +296,16 @@ export function startScene(stage) {
     ctx.save();
     ctx.translate(Math.round(x), Math.round(y-scale*.038*bounce));
     if (left) ctx.scale(-1,1);
-    const extra=row>=8 && daily.naturalWidth;
-    const spriteRow=extra ? row-8 : row>=8 ? (walking?1:0) : row;
-    ctx.drawImage(extra?daily:sprites,index*unit,spriteRow*unit,unit,unit,-scale/2,-scale,scale,scale);
+    if (image.naturalWidth) {
+      const side = image.naturalHeight;
+      ctx.drawImage(image, index * side, 0, side, side, -scale/2, -scale, scale, scale);
+    } else {
+      const row = greeting ? 0 : belly ? 8 : walking ? 1 : actions[current].row;
+      const fallback = row >= 8 ? daily : sprites;
+      if (fallback.naturalWidth) ctx.drawImage(fallback, greeting ? 3*unit : 0, row%8*unit, unit, unit, -scale/2,-scale,scale,scale);
+    }
     ctx.restore();
-    if (!greeting) carryLog(x, y, scale, left);
+    if (!greeting) carryLog(x, y - scale*.038*bounce, scale, left);
     const size=Math.round(scale*.78);
     Object.assign(hit.style,{left:x+"px",top:y+"px",width:size+"px",height:Math.round(.85*scale)+"px"});
     // 小海豹到家具前时，把提示牌往上移，露出脸和动作。
@@ -274,7 +313,7 @@ export function startScene(stage) {
     stage.classList.toggle("near-stove", !tall && position[0] > 62 && position[1] < 78);
     stage.classList.toggle("checking", family && !paused && !journey && current==="fridge");
     stage.classList.toggle("holding", !!reminder && !journey && !greeting && current==="reminder");
-    stage.classList.toggle("napping", !journey && !greeting && current==="nap" && beat>=4);
+    stage.classList.toggle("napping", name === "nap");
   }
 
   function resize() {
@@ -324,6 +363,9 @@ export function startScene(stage) {
     display(show) {
       visible=show;
       if (show) {
+        loadMotion("wave");
+        loadMotion("walk");
+        loadMotion("slide");
         resize();
         if (pendingOrder) deliverOrder();
         else if (current === "reminder" && !journey && reminder) say(reminder.text, 4000, "reminder");
@@ -366,7 +408,7 @@ export function startScene(stage) {
     },
     interact(target) {
       if (target==="seal") {
-        waving=paused ? 0 : clock+1400;
+        waving=paused ? 0 : clock+motions.wave.ms;
         say(period.sleepy ? "哈欠……一起钻进被窝吧。" :
           period.meal ? "到饭点啦，要一起翻翻菜谱吗？" : "你回来啦！锅里还温着汤呢。");
       } else if (target === "wood" || target === "logs") {

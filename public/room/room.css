@@ -598,19 +598,7 @@ button.lodge-home-btn {
   aspect-ratio: 1;
   transform-origin: center bottom;
 }
-.pal-portrait span {
-  position: absolute;
-  inset: 0;
-  background: url(./daily.webp) 0 66.66667% / 400% 400% no-repeat;
-  animation: pal-peek 8s step-end infinite;
-}
-@keyframes pal-peek {
-  0%, 32%, 65%, 93% { background-position-x: 0%; }
-  29%, 91% { background-position-x: 66.66667%; }
-  46% { background-position-x: 33.33333%; }
-  76% { background-position-x: 100%; }
-}
-.still .pal-portrait span { animation: none; }
+.pal-portrait .bao-strip { position: absolute; inset: 0; }
 .pal-speech {
   text-wrap: pretty;
   position: relative;

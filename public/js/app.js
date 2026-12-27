@@ -9,7 +9,7 @@ import {
   loadOfflineSnapshot,
   saveOfflineSnapshot
 } from "./api.js";
-import { getAmeibaoSvg, nextAmeibaoQuote, renderAmeibao } from "./ameibao.js";
+import { nextAmeibaoQuote, renderAmeibao, sealStrip } from "./ameibao.js";
 import { buildStockGuide, compareStockMatches, pickRecipe, recipeCover, shoppingProgress, stockHint } from "./menu.js";
 import { COVER_LABELS, isCoverId } from "./covers.js";
 import { FOOD_ICON_GROUPS, foodIcon, foodIconKey, foodIconGroup, foodIconLabel, isFoodIconId } from "./food-icons.js";
@@ -304,7 +304,7 @@ function showCelebration(mood, title, sub) {
   const subEl = document.getElementById("celebration-sub");
   if (!overlay || !sealBox) return;
 
-  renderAmeibao(sealBox, { mood, size: 150 });
+  renderAmeibao(sealBox, mood);
   titleEl.textContent = title;
   subEl.textContent = sub;
   overlay.classList.remove("hidden");
@@ -2576,10 +2576,8 @@ async function openRecipeDetail(recipeId, { skipHistory = false } = {}) {
     state.detailScale = 1;
   }
   const container = document.getElementById("recipe-detail-content");
-  container.innerHTML = `<div style="text-align:center;padding:30px;">${getAmeibaoSvg({
-    mood: "cooking",
-    size: 96
-  })}<p class="muted-text">阿咩豹正在翻开菜谱…</p></div>`;
+  container.innerHTML = `<div style="text-align:center;padding:30px;">${sealStrip("book", "96px")}
+    <p class="muted-text">阿咩豹正在翻开菜谱…</p></div>`;
   openModal("recipe-detail-modal", { skipHistory });
 
   try {

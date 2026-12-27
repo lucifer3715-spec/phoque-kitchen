@@ -1,4 +1,5 @@
 import { foodIcon } from "../js/food-icons.js";
+import { sealStrip } from "../js/ameibao.js";
 import { dayPart, fridgeShelves, pageTips, pantryTray, recipeTips } from "./life.js";
 
 function ingredient(item) {
@@ -17,10 +18,16 @@ function palButton() {
   bar.className = "lodge-pal";
   bar.title = "点一下听阿咩豹说下一句";
   bar.innerHTML = `
-    <span class="pal-portrait" aria-hidden="true"><span></span></span>
+    <span class="pal-portrait" aria-hidden="true">${sealStrip("peek")}</span>
     <span class="pal-speech"><span></span><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m7 5 5 5-5 5"/></svg></span>
     <span class="pal-props" aria-hidden="true"></span>`;
   return bar;
+}
+
+function greet(bar) {
+  if (bar.classList.contains("still") || document.body.classList.contains("in-lodge")) return;
+  // 换句时从头播放探头动作，避免快速连点叠加多个位移。
+  for (const animation of bar.querySelector(".bao-strip").getAnimations()) animation.currentTime = 0;
 }
 
 export function addRecipePal(host, match, steps, scale, paused) {
@@ -34,6 +41,7 @@ export function addRecipePal(host, match, steps, scale, paused) {
   bar.addEventListener("click", () => {
     current = (current + 1) % tips.length;
     bubble.textContent = tips[current];
+    greet(bar);
   });
   host.querySelector(".detail-actions-bar").before(bar);
 }
@@ -51,11 +59,7 @@ export function createCompanion(host) {
     if (bubble.textContent === text) return;
     bubble.textContent = text;
     bar.setAttribute("aria-label", "阿咩豹说，" + text + " 点一下换句提示");
-    if (!document.body.classList.contains("in-lodge") && !bar.classList.contains("still")) {
-      bar.querySelector(".pal-portrait").animate([
-        {transform:"translateY(6px) rotate(-4deg)"}, {transform:"translateY(-3px) rotate(3deg)"}, {transform:"none"}
-      ], {duration:420, easing:"ease-out"});
-    }
+    greet(bar);
   }
   function render(kitchen) {
     const { family, hour } = kitchen;
